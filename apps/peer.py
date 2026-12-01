@@ -65,7 +65,7 @@ def login(headers="guest", body="anonymous"):
     res_data = json.loads(res)
     global current_user
     current_user = info.get("username", "")
-    sid = res_data.get("sid", "")
+    sid = res_data.get("SID", "")
     data = {"status": "ok"}
 
     cookie = "sid={}; Path=/".format(sid)

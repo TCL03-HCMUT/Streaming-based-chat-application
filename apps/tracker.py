@@ -22,7 +22,7 @@ def login(headers="guest", body="anonymous"):
         with tracker_lock:
             sid = str(uuid.uuid4())
             peers[sid] = {"username": username}
-        data = {"status": "ok", "sid": sid}
+        data = {"status": "ok", "SID": sid}
         return json.dumps(data).encode("utf-8")
 
     return Response().build_unauthorized()
@@ -35,7 +35,7 @@ def submit_info(headers="guest", body="anonymous"):
 
 @app.route('/add-list/', methods=['POST'])
 def add_list(headers="guest", body="anonymous"):
-    sid = headers.get("cookies", {}).get("sid")
+    sid = headers.get("cookies", {}).get("SID")
     if sid not in peers:
         return Response().build_unauthorized()
 
@@ -52,7 +52,7 @@ def add_list(headers="guest", body="anonymous"):
 
 @app.route('/get-list/', methods=['GET'])
 def get_list(headers="guest", body="anonymous"):
-    sid = headers.get("cookies", {}).get("sid")
+    sid = headers.get("cookies", {}).get("SID")
     if sid not in peers:
         return Response().build_unauthorized()
 
