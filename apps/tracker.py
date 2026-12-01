@@ -1,5 +1,5 @@
 import json
-import secrets
+import uuid
 from threading import Lock
 from daemon import StreapRous, Response
 
@@ -20,9 +20,9 @@ def login(headers="guest", body="anonymous"):
         users[username] = password
     if users[username] == password:
         with tracker_lock:
-            session_id = secrets.token_hex(8)
-            peers[session_id] = {"username": username}
-        data = {"status": "ok", "session_id": session_id}
+            sid = str(uuid.uuid4())
+            peers[sid] = {"username": username}
+        data = {"status": "ok", "sid": sid}
         return json.dumps(data).encode("utf-8")
 
     return Response().build_unauthorized()
@@ -35,13 +35,13 @@ def submit_info(headers="guest", body="anonymous"):
 
 @app.route('/add-list/', methods=['POST'])
 def add_list(headers="guest", body="anonymous"):
-    session_id = headers.get("cookies", {}).get("session_id")
-    if session_id not in peers:
+    sid = headers.get("cookies", {}).get("sid")
+    if sid not in peers:
         return Response().build_unauthorized()
 
     info = json.loads(body)
     with tracker_lock:
-        peers[session_id].update({
+        peers[sid].update({
             "ip": info.get("ip"),
             "port": info.get("port"),
             "channels": info.get("channels"),
@@ -52,8 +52,8 @@ def add_list(headers="guest", body="anonymous"):
 
 @app.route('/get-list/', methods=['GET'])
 def get_list(headers="guest", body="anonymous"):
-    session_id = headers.get("cookies", {}).get("session_id")
-    if session_id not in peers:
+    sid = headers.get("cookies", {}).get("sid")
+    if sid not in peers:
         return Response().build_unauthorized()
 
     active_peers = [p for p in peers.values() if "ip" in p]
