@@ -27,6 +27,12 @@ from .dictionary import CaseInsensitiveDict
 
 # Get the base directory of the project
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/"
+STATUS_REASONS = {
+    200: "OK",
+    401: "Unauthorized",
+    403: "Forbidden",
+    500: "Internal Server Error",
+}
 
 class Response():   
     """The :class:`Response <Response>` object, which contains a
@@ -239,9 +245,17 @@ class Response():
             "Connection": "close",
             "Server": "Streaprous/1.0",
         }
+        if 'Set-Cookie' in self.headers:
+            headers['Set-Cookie'] = self.headers['Set-Cookie']
         
         # Build HTTP response header string
-        status_line = "HTTP/1.1 200 OK\r\n"
+        status_code = 200
+        reason = "OK"
+        if self.status_code is not None:
+            status_code = self.status_code
+        if self.reason is not None:
+            reason = self.reason
+        status_line = "HTTP/1.1 {} {}\r\n".format(status_code, reason)
         header_lines = []
         for key, value in headers.items():
             header_lines.append("{}: {}".format(key, value))
@@ -269,7 +283,7 @@ class Response():
             ).encode('utf-8')
 
 
-    def build_response(self, request, envelop_content=None):
+    def build_response(self, request, envelop_content=None, status_code=200, cookie=None):
         """
         Builds a full HTTP response including headers and content based on the request.
 
@@ -293,7 +307,14 @@ class Response():
             base_dir = self.prepare_content_type(mime_type = 'text/css')
         elif mime_type == 'application/json' or mime_type == 'application/octet-stream':
             base_dir = self.prepare_content_type(mime_type = 'application/json')
-            envelop_content = ""
+            if envelop_content is not None:
+                self.status_code = status_code
+                self.reason = STATUS_REASONS.get(status_code, "OK")
+                if cookie:
+                    self.headers['Set-Cookie'] = cookie
+                self._content = envelop_content
+                header_bytes = self.build_response_header(request)
+                return header_bytes + envelop_content
 
         #
         # TODO: add support objects

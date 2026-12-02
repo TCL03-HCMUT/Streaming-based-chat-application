@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>StreapRous</title>
+  </head>
+  <body>
+    <h2>StreapRous</h2>
+    <p id="notification" style="color: blue"></p>
+
+    <div id="login-box">
+      <h3>Login</h3>
+      Username: <input type="text" id="username" /> Password:
+      <input type="password" id="password" />
+      <button onclick="login()">Login</button>
+    </div>
+
+    <div id="chat-box" style="display: none">
+      <h3>Initialization Phase</h3>
+      <button id="submit-btn" onclick="submitInfo()">Submit Info</button>
+      <button onclick="getList()">Get Peer List</button>
+      <p>Active Peers: <span id="peer-list"></span></p>
+      Connect to Peer:
+      <select id="connect-select"></select>
+      <button onclick="connectPeer()">Connect Peer</button>
+
+      <h3>Channel / Broadcast</h3>
+      Add Channel:
+      <input type="text" id="new-channel" placeholder="channel name" />
+      <button onclick="joinChannel()">Add</button>
+      <br /><br />
+      Channel:
+      <select id="channel-select" onchange="renderMessages()">
+        <option value="connected">connected</option>
+      </select>
+      <div
+        id="channel-window"
+        style="
+          border: 1px solid;
+          height: 150px;
+          overflow-y: scroll;
+          padding: 8px;
+          margin-top: 6px;
+        "
+      ></div>
+      <br />
+      Message: <input type="text" id="channel-message" style="width: 300px" />
+      <button onclick="broadcastPeer()">Broadcast</button>
+
+      <h3>Direct peer</h3>
+      Connected Peer:
+      <select id="peer-select" onchange="renderMessages()"></select>
+      <div
+        id="peer-window"
+        style="
+          border: 1px solid;
+          height: 150px;
+          overflow-y: scroll;
+          padding: 8px;
+          margin-top: 6px;
+        "
+      ></div>
+      <br />
+      Message: <input type="text" id="peer-message" style="width: 300px" />
+      <button onclick="sendDirectPeer()">Send Direct</button>
+    </div>
+
+    <script>
+      let currentUser = "";
+      let peers = [];
+      let connectedPeers = [];
+      let channels = ["connected"];
+      let allMessages = [];
+      let lastCount = 0;
+
+      async function api(method, path, data) {
+        const options = {
+          method: method,
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+        };
+        if (data) {
+          options.body = JSON.stringify(data);
+        }
+        const response = await fetch(path, options);
+        if (!response.ok) {
+          throw new Error("HTTP error " + response.status);
+        }
+        return await response.json();
+      }
+
+      async function login() {
+        try {
+          const username = document.getElementById("username").value;
+          const password = document.getElementById("password").value;
+          await api("POST", "/login/", {
+            username: username,
+            password: password,
+          });
+          document.getElementById("login-box").style.display = "none";
+          document.getElementById("chat-box").style.display = "block";
+          document.getElementById("notification").textContent =
+            "Logged in with name: " + username;
+          currentUser = username;
+        } catch (error) {
+          document.getElementById("notification").textContent =
+            "Login failed: " + error.message;
+        }
+      }
+
+      async function submitInfo() {
+        await api("POST", "/submit-info/", {});
+        document.getElementById("submit-btn").disabled = true;
+        document.getElementById("notification").textContent =
+          "Submitted info to tracker";
+        await getList();
+        setInterval(getMessages, 2000);
+      }
+
+      async function connectPeer() {
+        const connectSelect = document.getElementById("connect-select");
+        const peerName = connectSelect.value;
+        const peer = peers.find((p) => p.username === peerName);
+        if (!peer) return;
+        await api("POST", "/connect-peer/", { ip: peer.ip, port: peer.port });
+        document.getElementById("notification").textContent =
+          "Connected to peer " +
+          peer.username +
+          " (" +
+          peer.ip +
+          ":" +
+          peer.port +
+          ")";
+        connectSelect.remove(connectSelect.selectedIndex);
+        const peerSelect = document.getElementById("peer-select");
+        const option = document.createElement("option");
+        option.value = peer.username;
+        option.textContent = peer.username;
+        peerSelect.appendChild(option);
+        peerSelect.value = peer.username;
+        connectedPeers.push(peer.username);
+        renderMessages();
+      }
+
+      async function joinChannel() {
+        const channel = document.getElementById("new-channel").value;
+        if (!channel) return;
+        await api("POST", "/add-channel/", { channel: channel });
+        document.getElementById("new-channel").value = "";
+        const channelSelect = document.getElementById("channel-select");
+        if (!channels.includes(channel)) {
+          channels.push(channel);
+          const option = document.createElement("option");
+          option.value = channel;
+          option.textContent = channel;
+          channelSelect.appendChild(option);
+        }
+        channelSelect.value = channel;
+        renderMessages();
+      }
+
+      async function broadcastPeer() {
+        const text = document.getElementById("channel-message").value;
+        if (!text) return;
+        const channel = document.getElementById("channel-select").value;
+        if (channel !== "connected") {
+          try {
+            await getList();
+          } catch (error) {}
+        }
+        await api("POST", "/broadcast-peer/", { channel: channel, text: text });
+        document.getElementById("channel-message").value = "";
+        await getMessages();
+      }
+
+      async function sendDirectPeer() {
+        const text = document.getElementById("peer-message").value;
+        const peerName = document.getElementById("peer-select").value;
+        const peer = peers.find((p) => p.username === peerName);
+        if (!text || !peer) return;
+        await api("POST", "/send-peer/", {
+          receiver: peer.username,
+          text: text,
+          ip: peer.ip,
+          port: peer.port,
+        });
+        document.getElementById("peer-message").value = "";
+        await getMessages();
+      }
+
+      function renderMessages() {
+        const channel = document.getElementById("channel-select").value;
+        const channelWindow = document.getElementById("channel-window");
+        channelWindow.innerHTML = "";
+
+        const peerName = document.getElementById("peer-select").value;
+        const peerWindow = document.getElementById("peer-window");
+        peerWindow.innerHTML = "";
+
+        for (const message of allMessages) {
+          const div = document.createElement("div");
+          div.textContent = message.sender + ": " + message.text;
+          if (message.sender === currentUser) {
+            div.style.textAlign = "right";
+          }
+          if (message.channel === channel) {
+            channelWindow.appendChild(div);
+          } else if (
+            message.receiver &&
+            (message.sender === peerName || message.receiver === peerName)
+          ) {
+            peerWindow.appendChild(div);
+          }
+        }
+        channelWindow.scrollTop = channelWindow.scrollHeight;
+        peerWindow.scrollTop = peerWindow.scrollHeight;
+      }
+
+      async function getList() {
+        const data = await api("GET", "/get-list/");
+        peers = data.peers || [];
+        connectedPeers = data.connected_peers || [];
+        document.getElementById("peer-list").textContent = peers
+          .map((peer) => peer.username)
+          .join(", ");
+
+        const connectSelect = document.getElementById("connect-select");
+        connectSelect.innerHTML = "";
+        for (const peer of peers) {
+          if (
+            peer.username == currentUser ||
+            connectedPeers.includes(peer.username)
+          )
+            continue;
+          const option = document.createElement("option");
+          option.value = peer.username;
+          option.textContent = peer.username;
+          connectSelect.appendChild(option);
+        }
+
+        const peerSelect = document.getElementById("peer-select");
+        peerSelect.innerHTML = "";
+        for (const username of connectedPeers) {
+          const option = document.createElement("option");
+          option.value = username;
+          option.textContent = username;
+          peerSelect.appendChild(option);
+        }
+
+        renderMessages();
+      }
+
+      async function getMessages() {
+        try {
+          const data = await api("GET", "/get-messages/");
+          allMessages = data.messages || [];
+          if (allMessages.length > lastCount) {
+            const newMessage = allMessages[allMessages.length - 1];
+            lastCount = allMessages.length;
+            if (newMessage.sender !== currentUser) {
+              document.getElementById("notification").textContent =
+                "New message from " +
+                newMessage.sender +
+                ": " +
+                newMessage.text;
+              if (
+                newMessage.receiver &&
+                !connectedPeers.includes(newMessage.sender)
+              ) {
+                try {
+                  await getList();
+                } catch (error) {}
+              }
+            }
+          }
+          renderMessages();
+        } catch (error) {}
+      }
+    </script>
+  </body>
+</html>
