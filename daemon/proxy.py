@@ -29,9 +29,18 @@ Requirement:
 """
 import socket
 import threading
+import time
 from .response import *
 from .httpadapter import HttpAdapter
 from .dictionary import CaseInsensitiveDict
+from streaprous_socket.streaprous_raw_connection import (
+    create_raw_socket,
+    accept,
+    connect,
+    run_conn_recv,
+    run_conn_send,
+    close_connection,
+)
 
 #: A dictionary mapping hostnames to backend IP and port tuples.
 #: Used to determine routing targets for incoming requests.
@@ -42,7 +51,7 @@ PROXY_PASS = {
 }
 
 
-def forward_request(host, port, request):
+def forward_request(raw_sock, src_ip, src_port, host, port, request):
     """
     Forwards an HTTP request to a backend server and retrieves the response.
 
@@ -54,17 +63,18 @@ def forward_request(host, port, request):
                   fails, returns a 404 Not Found response.
     """
 
-    backend = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-
     try:
-        backend.connect((host, port))
-        backend.sendall(request.encode())
+        conn_info = connect(raw_sock, src_ip, src_port, host, port)
+        if conn_info is None:
+            raise socket.error("Handshake failed")
+        run_conn_send(raw_sock, conn_info, request.encode('utf-8'))
         response = b""
         while True:
-            chunk = backend.recv(4096)
+            chunk = run_conn_recv(raw_sock, conn_info)
             if not chunk:
                 break
             response += chunk
+        close_connection(raw_sock, conn_info)
         return response
     except socket.error as e:
       print("Socket error: {}".format(e))
@@ -175,6 +185,65 @@ def handle_client(ip, port, conn, addr, routes):
     conn.sendall(response)
     conn.close()
 
+def handle_client_raw(raw_sock, conn_info, routes):
+    data = run_conn_recv(raw_sock, conn_info)
+    while data and b"\r\n\r\n" not in data:
+        chunk = run_conn_recv(raw_sock, conn_info)
+        if not chunk:
+            break
+        data += chunk
+
+    if not data:
+        return
+
+    if b"\r\n\r\n" in data:
+        header_part, body_part = data.split(b"\r\n\r\n", 1)
+        content_len = 0
+        for line in header_part.decode('utf-8').splitlines():
+            if line.lower().startswith('content-length:'):
+                content_len = int(line.split(':', 1)[1].strip())
+        while len(body_part) < content_len:
+            chunk = run_conn_recv(raw_sock, conn_info)
+            if not chunk:
+                break
+            body_part += chunk
+        data = header_part + b"\r\n\r\n" + body_part
+
+    request = data.decode('utf-8')
+
+    # Extract hostname
+    hostname = ""
+    for line in request.splitlines():
+        if line.lower().startswith('host:'):
+            hostname = line.split(':', 1)[1].strip()
+
+    addr = (conn_info.client_ip, conn_info.client_port)
+    print("[Proxy] {} at Host: {}".format(addr, hostname))
+
+    # Resolve the matching destination in routes and need conver port
+    # to integer value
+    resolved_host, resolved_port = resolve_routing_policy(hostname, routes)
+    try:
+        resolved_port = int(resolved_port)
+    except ValueError:
+        print("Not a valid integer")
+
+    if resolved_host:
+        print("[Proxy] Host name {} is forwarded to {}:{}".format(hostname,resolved_host, resolved_port))
+        response = forward_request(raw_sock, conn_info.server_ip, conn_info.server_port, resolved_host, resolved_port, request)
+    else:
+        response = (
+            "HTTP/1.1 404 Not Found\r\n"
+            "Content-Type: text/plain\r\n"
+            "Content-Length: 13\r\n"
+            "Connection: close\r\n"
+            "\r\n"
+            "404 Not Found"
+        ).encode('utf-8')
+    run_conn_send(raw_sock, conn_info, response)
+    time.sleep(0.1)
+    close_connection(raw_sock, conn_info)
+
 def run_proxy(ip, port, routes):
     """
     Starts the proxy server and listens for incoming connections. 
@@ -190,22 +259,22 @@ def run_proxy(ip, port, routes):
 
     """
 
-    proxy = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    proxy = create_raw_socket()
 
     try:
-        proxy.bind((ip, port))
-        proxy.listen(50)
         print("[Proxy] Listening on IP {} port {}".format(ip,port))
         while True:
-            conn, addr = proxy.accept()
+            conn_info = accept(proxy, ip, port)
+            if conn_info is None:
+                continue
             #
             #  TODO: implement the step of the client incomping connection
             #        using multi-thread programming with the
             #        provided handle_client routine
             #
             client_thread = threading.Thread(
-                target=handle_client,
-                args=(ip, port, conn, addr, routes),
+                target=handle_client_raw,
+                args=(proxy, conn_info, routes),
                 daemon=True
             )
             client_thread.start()
