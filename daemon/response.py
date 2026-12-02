@@ -264,16 +264,6 @@ class Response():
         return header_str.encode('utf-8')
 
 
-    def build_json_response(self, content, status_code=200, cookie=None):
-        self.status_code = status_code
-        self.reason = STATUS_REASONS.get(status_code, "OK")
-        self.prepare_content_type(mime_type='application/json')
-        if cookie:
-            self.headers['Set-Cookie'] = cookie
-        self._content = content
-        return self.build_response_header(None) + content
-
-
     def build_notfound(self):
         """
         Constructs a standard 404 Not Found HTTP response.
@@ -293,7 +283,7 @@ class Response():
             ).encode('utf-8')
 
 
-    def build_response(self, request, envelop_content=None):
+    def build_response(self, request, envelop_content=None, status_code=200, cookie=None):
         """
         Builds a full HTTP response including headers and content based on the request.
 
@@ -317,7 +307,14 @@ class Response():
             base_dir = self.prepare_content_type(mime_type = 'text/css')
         elif mime_type == 'application/json' or mime_type == 'application/octet-stream':
             base_dir = self.prepare_content_type(mime_type = 'application/json')
-            envelop_content = ""
+            if envelop_content is not None:
+                self.status_code = status_code
+                self.reason = STATUS_REASONS.get(status_code, "OK")
+                if cookie:
+                    self.headers['Set-Cookie'] = cookie
+                self._content = envelop_content
+                header_bytes = self.build_response_header(request)
+                return header_bytes + envelop_content
 
         #
         # TODO: add support objects

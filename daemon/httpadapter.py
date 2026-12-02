@@ -199,11 +199,11 @@ class HttpAdapter:
             result = req.hook(req.headers, req.body)
             if isinstance(result, tuple):
                 body = result[0]
-                status = result[1] if len(result) > 1 else 200
+                status = result[1]
                 cookie = result[2] if len(result) > 2 else None
-                response = resp.build_json_response(body, status, cookie)
+                response = resp.build_response(req, body, status, cookie)
             else:
-                response = resp.build_json_response(result)
+                response = resp.build_response(req, result)
         else:
             # Build response - returns bytes
             response = resp.build_response(req)
