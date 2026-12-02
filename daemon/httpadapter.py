@@ -197,10 +197,13 @@ class HttpAdapter:
             # TODO: handle for App hook here
             #
             result = req.hook(req.headers, req.body)
-            if isinstance(result, bytes) and result.startswith(b"HTTP/1.1"):
-                response = result
+            if isinstance(result, tuple):
+                body = result[0]
+                status = result[1] if len(result) > 1 else 200
+                cookie = result[2] if len(result) > 2 else None
+                response = resp.build_json_response(body, status, cookie)
             else:
-                response = resp.build_response(req, envelop_content=result)
+                response = resp.build_json_response(result)
         else:
             # Build response - returns bytes
             response = resp.build_response(req)

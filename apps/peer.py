@@ -1,6 +1,6 @@
 import json
 from threading import Lock, Thread
-from daemon import StreapRous, Response
+from daemon import StreapRous
 from streaprous_socket.streaprous_raw_connection import (
     create_raw_socket,
     connect,
@@ -39,7 +39,7 @@ def send_request(method, host, port, path, payload=None, cookie=""):
         raw_sock = create_raw_socket()
     conn_info = connect(raw_sock, app.ip, app.port, host, port)
     if conn_info is None:
-        return ""
+        return "", 500
     run_conn_send(raw_sock, conn_info, req.encode("utf-8"))
     res = b""
     while True:
@@ -49,38 +49,38 @@ def send_request(method, host, port, path, payload=None, cookie=""):
         res += chunk
     close_connection(raw_sock, conn_info)
     msg = res.decode("utf-8")
-    parts = msg.split("\r\n\r\n", 1)
-
-    return parts[1]
+    head, body = msg.split("\r\n\r\n", 1)
+    status_line = head.split("\r\n")[0]
+    status = status_line.split(" ")[1]
+    return body, int(status)
 
 
 @app.route('/login/', methods=['POST'])
 def login(headers="guest", body="anonymous"):
     print("[Peer] Send login to tracker {}".format(tracker_addr))
     info = json.loads(body)
-    res = send_request("POST", tracker_addr[0], tracker_addr[1], "/login/", info)
-    if res == "401 Unauthorized":
-        return Response().build_unauthorized()
+    res, status = send_request("POST", tracker_addr[0], tracker_addr[1], "/login/", info)
+    if status != 200:
+        return res.encode("utf-8"), status
 
     res_data = json.loads(res)
     global current_user
     current_user = info.get("username", "")
     sid = res_data.get("SID", "")
-    data = {"status": "ok"}
 
-    cookie = "sid={}; Path=/".format(sid)
-    return Response().build_cookie_response(json.dumps(data).encode("utf-8"), cookie)
+    cookie = "SID={}; Path=/".format(sid)
+    return json.dumps({}).encode("utf-8"), 200, cookie
 
 
 
 @app.route('/submit-info/', methods=['POST'])
 def submit_info(headers="guest", body="anonymous"):
-    res = send_request("POST", tracker_addr[0], tracker_addr[1], "/submit-info/", {
+    res, status = send_request("POST", tracker_addr[0], tracker_addr[1], "/submit-info/", {
         "ip": app.ip,
         "port": app.port,
         "channels": channels,
     }, headers.get("cookie", ""))
-    return res.encode("utf-8")
+    return res.encode("utf-8"), status
 
 
 @app.route('/add-channel/', methods=['POST'])
@@ -89,12 +89,12 @@ def add_channel(headers="guest", body="anonymous"):
     ch = info.get("channel")
     if ch and ch not in channels:
         channels.append(ch)
-    send_request("POST", tracker_addr[0], tracker_addr[1], "/add-list/", {
+    res, status = send_request("POST", tracker_addr[0], tracker_addr[1], "/add-list/", {
         "ip": app.ip,
         "port": app.port,
         "channels": channels,
     }, headers.get("cookie", ""))
-    return json.dumps({"status": "ok"}).encode("utf-8")
+    return res.encode("utf-8"), status
 
 
 @app.route('/add-peer/', methods=['POST'])
@@ -104,14 +104,14 @@ def add_peer(headers="guest", body="anonymous"):
     peer_port = info.get("port")
     with peer_lock:
         connected_peers.add((peer_ip, peer_port))
-    return json.dumps({"status": "ok"}).encode("utf-8")
+    return json.dumps({}).encode("utf-8"), 200
 
 
 @app.route('/get-list/', methods=['GET'])
 def get_list(headers="guest", body="anonymous"):
-    res = send_request("GET", tracker_addr[0], tracker_addr[1], "/get-list/", cookie=headers.get("cookie", ""))
-    if res == "401 Unauthorized":
-        return Response().build_unauthorized()
+    res, status = send_request("GET", tracker_addr[0], tracker_addr[1], "/get-list/", cookie=headers.get("cookie", ""))
+    if status != 200:
+        return res.encode("utf-8"), status
 
     res_data = json.loads(res)
     with peer_lock:
@@ -119,17 +119,12 @@ def get_list(headers="guest", body="anonymous"):
             peers[(p["ip"], p["port"])] = p
         connected = [peers[k]["username"] for k in connected_peers if k in peers]
 
-    return json.dumps({
-        "peers": list(peers.values()),
-        "connected_peers": connected,
-    }).encode("utf-8")
+    return json.dumps({"peers": list(peers.values()), "connected_peers": connected}).encode("utf-8"), 200
 
 
 @app.route('/get-messages/', methods=['GET'])
 def get_messages(headers="guest", body="anonymous"):
-    return json.dumps({
-        "messages": messages,
-    }).encode("utf-8")
+    return json.dumps({"messages": messages}).encode("utf-8"), 200
 
 
 @app.route('/connect-peer/', methods=['POST'])
@@ -140,34 +135,36 @@ def connect_peer(headers="guest", body="anonymous"):
     key = (peer_ip, peer_port)
     with peer_lock:
         connected_peers.add(key)
+        
     send_request("POST", peer_ip, peer_port, "/add-peer/", {"ip": app.ip, "port": app.port})
-    return json.dumps({"status": "ok"}).encode("utf-8")
+    return json.dumps({}).encode("utf-8"), 200
 
 
 @app.route('/send-peer/', methods=['POST'])
 def send_peer(headers="guest", body="anonymous"):
     info = json.loads(body)
     if (info["ip"], info["port"]) not in connected_peers:
-        return Response().build_unauthorized()
+        return json.dumps({"error": "Peer not connected"}).encode("utf-8"), 403
+    
     info["sender"] = current_user
-    send_request("POST", info["ip"], info["port"], "/receive-peer/", info)
+    send_request("POST", info["ip"], info["port"], "/add-message/", info)
     with peer_lock:
         messages.append(info)
-    return json.dumps({"status": "ok"}).encode("utf-8")
+    return json.dumps({}).encode("utf-8"), 200
 
 
-@app.route('/receive-peer/', methods=['POST'])
-def receive_peer(headers="guest", body="anonymous"):
+@app.route('/add-message/', methods=['POST'])
+def add_message(headers="guest", body="anonymous"):
     info = json.loads(body)
     with peer_lock:
         messages.append(info)
-    return json.dumps({"status": "ok"}).encode("utf-8")
+    return json.dumps({}).encode("utf-8"), 200
 
 
 def send_to_peer(peer, msg):
     if peer["ip"] == app.ip and peer["port"] == app.port:
         return
-    send_request("POST", peer["ip"], peer["port"], "/receive-peer/", msg)
+    send_request("POST", peer["ip"], peer["port"], "/add-message/", msg)
 
 
 @app.route('/broadcast-peer/', methods=['POST'])
@@ -181,7 +178,7 @@ def broadcast_peer(headers="guest", body="anonymous"):
     with peer_lock:
         messages.append(msg)
         if msg["channel"] == "connected":
-            targets = [peers[k] for k in connected_peers]
+            targets = [{"ip": k[0], "port": k[1]} for k in connected_peers]
         else:
             targets = [p for p in peers.values() if msg["channel"] in p["channels"]]
 
@@ -189,7 +186,7 @@ def broadcast_peer(headers="guest", body="anonymous"):
     [t.start() for t in threads]
     [t.join() for t in threads]
 
-    return json.dumps({"status": "ok"}).encode("utf-8")
+    return json.dumps({}).encode("utf-8"), 200
 
 
 def create_peer(ip, port, tracker):

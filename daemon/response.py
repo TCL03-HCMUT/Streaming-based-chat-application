@@ -27,6 +27,12 @@ from .dictionary import CaseInsensitiveDict
 
 # Get the base directory of the project
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/"
+STATUS_REASONS = {
+    200: "OK",
+    401: "Unauthorized",
+    403: "Forbidden",
+    500: "Internal Server Error",
+}
 
 class Response():   
     """The :class:`Response <Response>` object, which contains a
@@ -243,7 +249,12 @@ class Response():
             headers['Set-Cookie'] = self.headers['Set-Cookie']
         
         # Build HTTP response header string
-        status_line = "HTTP/1.1 200 OK\r\n"
+        status_code = 200
+        reason = "OK"
+        if self.status_code is not None:
+            status_code = self.status_code
+            reason = self.reason
+        status_line = "HTTP/1.1 {} {}\r\n".format(status_code, reason)
         header_lines = []
         for key, value in headers.items():
             header_lines.append("{}: {}".format(key, value))
@@ -252,25 +263,14 @@ class Response():
         return header_str.encode('utf-8')
 
 
-    def build_cookie_response(self, content, cookie):
-        """
-        Constructs a 200 OK JSON response with a Set-Cookie header.
-        """
+    def build_json_response(self, content, status_code=200, cookie=None):
+        self.status_code = status_code
+        self.reason = STATUS_REASONS.get(status_code, "OK")
         self.prepare_content_type(mime_type='application/json')
-        self.headers['Set-Cookie'] = cookie
+        if cookie:
+            self.headers['Set-Cookie'] = cookie
         self._content = content
         return self.build_response_header(None) + content
-
-
-    def build_unauthorized(self):
-        return (
-                "HTTP/1.1 401 Unauthorized\r\n"
-                "Content-Type: text/html\r\n"
-                "Content-Length: 16\r\n"
-                "Connection: close\r\n"
-                "\r\n"
-                "401 Unauthorized"
-            ).encode('utf-8')
 
 
     def build_notfound(self):
@@ -316,10 +316,7 @@ class Response():
             base_dir = self.prepare_content_type(mime_type = 'text/css')
         elif mime_type == 'application/json' or mime_type == 'application/octet-stream':
             base_dir = self.prepare_content_type(mime_type = 'application/json')
-            if envelop_content is not None:
-                self._content = envelop_content
-                header_bytes = self.build_response_header(request)
-                return header_bytes + envelop_content
+            envelop_content = ""
 
         #
         # TODO: add support objects
