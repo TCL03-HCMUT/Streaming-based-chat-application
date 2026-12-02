@@ -253,6 +253,7 @@ class Response():
         reason = "OK"
         if self.status_code is not None:
             status_code = self.status_code
+        if self.reason is not None:
             reason = self.reason
         status_line = "HTTP/1.1 {} {}\r\n".format(status_code, reason)
         header_lines = []
