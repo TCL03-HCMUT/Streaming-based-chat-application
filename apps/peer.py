@@ -83,20 +83,23 @@ def submit_info(headers="guest", body="anonymous"):
     return res.encode("utf-8")
 
 
-@app.route('/add-list/', methods=['POST'])
-def add_list(headers="guest", body="anonymous"):
+@app.route('/add-channel/', methods=['POST'])
+def add_channel(headers="guest", body="anonymous"):
     info = json.loads(body)
-    if "channel" in info:
-        ch = info["channel"]
-        if ch and ch not in channels:
-            channels.append(ch)
-        send_request("POST", tracker_addr[0], tracker_addr[1], "/add-list/", {
-            "ip": app.ip,
-            "port": app.port,
-            "channels": channels,
-        }, headers.get("cookie", ""))
-        return json.dumps({"status": "ok"}).encode("utf-8")
+    ch = info.get("channel")
+    if ch and ch not in channels:
+        channels.append(ch)
+    send_request("POST", tracker_addr[0], tracker_addr[1], "/add-list/", {
+        "ip": app.ip,
+        "port": app.port,
+        "channels": channels,
+    }, headers.get("cookie", ""))
+    return json.dumps({"status": "ok"}).encode("utf-8")
 
+
+@app.route('/add-peer/', methods=['POST'])
+def add_peer(headers="guest", body="anonymous"):
+    info = json.loads(body)
     peer_ip = info.get("ip")
     peer_port = info.get("port")
     with peer_lock:
@@ -119,7 +122,12 @@ def get_list(headers="guest", body="anonymous"):
     return json.dumps({
         "peers": list(peers.values()),
         "connected_peers": connected,
-        "channels": channels,
+    }).encode("utf-8")
+
+
+@app.route('/get-messages/', methods=['GET'])
+def get_messages(headers="guest", body="anonymous"):
+    return json.dumps({
         "messages": messages,
     }).encode("utf-8")
 
@@ -132,21 +140,25 @@ def connect_peer(headers="guest", body="anonymous"):
     key = (peer_ip, peer_port)
     with peer_lock:
         connected_peers.add(key)
-    send_request("POST", peer_ip, peer_port, "/add-list/", {
-        "ip": app.ip,
-        "port": app.port,
-    })
+    send_request("POST", peer_ip, peer_port, "/add-peer/", {"ip": app.ip, "port": app.port})
     return json.dumps({"status": "ok"}).encode("utf-8")
 
 
 @app.route('/send-peer/', methods=['POST'])
 def send_peer(headers="guest", body="anonymous"):
     info = json.loads(body)
-    if not (info.get("ip") == app.ip and info.get("port") == app.port):
-        if (info["ip"], info["port"]) not in connected_peers:
-            return Response().build_unauthorized()
-        info["sender"] = current_user
-        send_request("POST", info["ip"], info["port"], "/send-peer/", info)
+    if (info["ip"], info["port"]) not in connected_peers:
+        return Response().build_unauthorized()
+    info["sender"] = current_user
+    send_request("POST", info["ip"], info["port"], "/receive-peer/", info)
+    with peer_lock:
+        messages.append(info)
+    return json.dumps({"status": "ok"}).encode("utf-8")
+
+
+@app.route('/receive-peer/', methods=['POST'])
+def receive_peer(headers="guest", body="anonymous"):
+    info = json.loads(body)
     with peer_lock:
         messages.append(info)
     return json.dumps({"status": "ok"}).encode("utf-8")
@@ -155,10 +167,7 @@ def send_peer(headers="guest", body="anonymous"):
 def send_to_peer(peer, msg):
     if peer["ip"] == app.ip and peer["port"] == app.port:
         return
-    data = dict(msg)
-    data["ip"] = peer["ip"]
-    data["port"] = peer["port"]
-    send_request("POST", peer["ip"], peer["port"], "/send-peer/", data)
+    send_request("POST", peer["ip"], peer["port"], "/receive-peer/", msg)
 
 
 @app.route('/broadcast-peer/', methods=['POST'])
