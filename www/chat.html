@@ -68,6 +68,7 @@
     <script>
       let currentUser = "";
       let peers = [];
+      let connectedPeers = [];
       let channels = ["connected"];
       let allMessages = [];
       let lastCount = 0;
@@ -112,6 +113,7 @@
         document.getElementById("submit-btn").disabled = true;
         document.getElementById("notification").textContent =
           "Submitted info to tracker";
+        await getList();
         setInterval(getMessages, 2000);
       }
 
@@ -136,6 +138,7 @@
         option.textContent = peer.username;
         peerSelect.appendChild(option);
         peerSelect.value = peer.username;
+        connectedPeers.push(peer.username);
         renderMessages();
       }
 
@@ -160,6 +163,11 @@
         const text = document.getElementById("channel-message").value;
         if (!text) return;
         const channel = document.getElementById("channel-select").value;
+        if (channel !== "connected") {
+          try {
+            await getList();
+          } catch (error) {}
+        }
         await api("POST", "/broadcast-peer/", { channel: channel, text: text });
         document.getElementById("channel-message").value = "";
         await getMessages();
@@ -211,7 +219,7 @@
       async function getList() {
         const data = await api("GET", "/get-list/");
         peers = data.peers || [];
-        const connectedPeers = data.connected_peers || [];
+        connectedPeers = data.connected_peers || [];
         document.getElementById("peer-list").textContent = peers
           .map((peer) => peer.username)
           .join(", ");
@@ -248,14 +256,22 @@
           allMessages = data.messages || [];
           if (allMessages.length > lastCount) {
             const newMessage = allMessages[allMessages.length - 1];
+            lastCount = allMessages.length;
             if (newMessage.sender !== currentUser) {
               document.getElementById("notification").textContent =
                 "New message from " +
                 newMessage.sender +
                 ": " +
                 newMessage.text;
+              if (
+                newMessage.receiver &&
+                !connectedPeers.includes(newMessage.sender)
+              ) {
+                try {
+                  await getList();
+                } catch (error) {}
+              }
             }
-            lastCount = allMessages.length;
           }
           renderMessages();
         } catch (error) {}
