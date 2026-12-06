@@ -194,7 +194,10 @@
           } catch (error) {}
         }
         const payload = { channel: channel, text: text };
-        if (file) payload.file = file;
+        if (file) {
+          await api("POST", "/add-file/", file);
+          payload.file = file.name;
+        }
         await api("POST", "/broadcast-peer/", payload);
         document.getElementById("channel-message").value = "";
         fileInput.value = "";
@@ -214,7 +217,10 @@
           ip: peer.ip,
           port: peer.port,
         };
-        if (file) payload.file = file;
+        if (file) {
+          await api("POST", "/add-file/", file);
+          payload.file = file.name;
+        }
         await api("POST", "/send-peer/", payload);
         document.getElementById("peer-message").value = "";
         fileInput.value = "";

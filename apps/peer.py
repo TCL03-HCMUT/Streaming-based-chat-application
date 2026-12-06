@@ -22,17 +22,6 @@ files = {}
 peer_lock = Lock()
 
 
-def save_message(msg):
-    # Direct: {sender, receiver, ip, port, text, file?:{name, data}}
-    # Broadcast: {sender, chanel, text, file?:{name, data}}
-    saved = msg.copy()
-    if "file" in msg and isinstance(msg["file"], dict):
-        file_name = msg["file"].get("name", "")
-        files[file_name] = msg["file"].get("data", "")
-        saved["file"] = file_name
-    messages.append(saved)
-
-
 def send_request(method, host, port, path, payload=None, cookie=""):
     global raw_sock
     body = json.dumps(payload) if payload is not None else ""
@@ -139,6 +128,16 @@ def get_messages(headers="guest", body="anonymous"):
     return json.dumps({"messages": messages}).encode("utf-8"), 200
 
 
+@app.route('/add-file/', methods=['POST'])
+def add_file(headers="guest", body="anonymous"):
+    info = json.loads(body)
+    name = info.get("name", "")
+    data = info.get("data", "")
+    with peer_lock:
+        files[name] = data
+    return json.dumps({}).encode("utf-8"), 200
+
+
 @app.route('/get-file/', methods=['POST'])
 def get_file(headers="guest", body="anonymous"):
     info = json.loads(body)
@@ -168,9 +167,16 @@ def send_peer(headers="guest", body="anonymous"):
         return json.dumps({"error": "Peer not connected"}).encode("utf-8"), 403
     
     info["sender"] = current_user
+    if "file" in info:
+        with peer_lock:
+            file_data = files.get(info["file"], "")
+        send_request("POST", info["ip"], info["port"], "/add-file/", {
+            "name": info["file"],
+            "data": file_data,
+        })
     send_request("POST", info["ip"], info["port"], "/add-message/", info)
     with peer_lock:
-        save_message(info)
+        messages.append(info)
     return json.dumps({}).encode("utf-8"), 200
 
 
@@ -178,13 +184,20 @@ def send_peer(headers="guest", body="anonymous"):
 def add_message(headers="guest", body="anonymous"):
     info = json.loads(body)
     with peer_lock:
-        save_message(info)
+        messages.append(info)
     return json.dumps({}).encode("utf-8"), 200
 
 
 def send_to_peer(peer, msg):
     if peer["ip"] == app.ip and peer["port"] == app.port:
         return
+    if "file" in msg:
+        with peer_lock:
+            file_data = files.get(msg["file"], "")
+        send_request("POST", peer["ip"], peer["port"], "/add-file/", {
+            "name": msg["file"],
+            "data": file_data,
+        })
     send_request("POST", peer["ip"], peer["port"], "/add-message/", msg)
 
 
@@ -199,7 +212,7 @@ def broadcast_peer(headers="guest", body="anonymous"):
     if "file" in info:
         msg["file"] = info["file"]
     with peer_lock:
-        save_message(msg)
+        messages.append(msg)
         if msg["channel"] == "connected":
             targets = [{"ip": k[0], "port": k[1]} for k in connected_peers]
         else:
