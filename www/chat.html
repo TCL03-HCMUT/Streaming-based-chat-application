@@ -45,6 +45,7 @@
       ></div>
       <br />
       Message: <input type="text" id="channel-message" style="width: 300px" />
+      <input type="file" id="channel-file" />
       <button onclick="broadcastPeer()">Broadcast</button>
 
       <h3>Direct peer</h3>
@@ -62,6 +63,7 @@
       ></div>
       <br />
       Message: <input type="text" id="peer-message" style="width: 300px" />
+      <input type="file" id="peer-file" />
       <button onclick="sendDirectPeer()">Send Direct</button>
     </div>
 
@@ -159,32 +161,63 @@
         renderMessages();
       }
 
+      function readFile(input) {
+        return new Promise((resolve) => {
+          const file = input.files[0];
+          if (!file) return resolve(null);
+          const reader = new FileReader();
+          reader.onload = () =>
+            resolve({ name: file.name, data: reader.result });
+          reader.readAsDataURL(file);
+        });
+      }
+
+      async function downloadFile(name) {
+        const data = await api("POST", "/get-file/", { name: name });
+        const a = document.createElement("a");
+        a.href = data.data;
+        a.download = data.name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }
+
       async function broadcastPeer() {
         const text = document.getElementById("channel-message").value;
-        if (!text) return;
+        const fileInput = document.getElementById("channel-file");
+        const file = await readFile(fileInput);
+        if (!text && !file) return;
         const channel = document.getElementById("channel-select").value;
         if (channel !== "connected") {
           try {
             await getList();
           } catch (error) {}
         }
-        await api("POST", "/broadcast-peer/", { channel: channel, text: text });
+        const payload = { channel: channel, text: text };
+        if (file) payload.file = file;
+        await api("POST", "/broadcast-peer/", payload);
         document.getElementById("channel-message").value = "";
+        fileInput.value = "";
         await getMessages();
       }
 
       async function sendDirectPeer() {
         const text = document.getElementById("peer-message").value;
+        const fileInput = document.getElementById("peer-file");
+        const file = await readFile(fileInput);
         const peerName = document.getElementById("peer-select").value;
         const peer = peers.find((p) => p.username === peerName);
-        if (!text || !peer) return;
-        await api("POST", "/send-peer/", {
+        if ((!text && !file) || !peer) return;
+        const payload = {
           receiver: peer.username,
           text: text,
           ip: peer.ip,
           port: peer.port,
-        });
+        };
+        if (file) payload.file = file;
+        await api("POST", "/send-peer/", payload);
         document.getElementById("peer-message").value = "";
+        fileInput.value = "";
         await getMessages();
       }
 
@@ -199,7 +232,18 @@
 
         for (const message of allMessages) {
           const div = document.createElement("div");
-          div.textContent = message.sender + ": " + message.text;
+          div.textContent = message.sender + ": " + (message.text || "");
+          if (message.file) {
+            const link = document.createElement("a");
+            link.href = "#";
+            link.textContent =
+              (message.text ? " " : "") + "[" + message.file + "]";
+            link.onclick = (e) => {
+              e.preventDefault();
+              downloadFile(message.file);
+            };
+            div.appendChild(link);
+          }
           if (message.sender === currentUser) {
             div.style.textAlign = "right";
           }
@@ -262,7 +306,7 @@
                 "New message from " +
                 newMessage.sender +
                 ": " +
-                newMessage.text;
+                (newMessage.text || "[File] " + newMessage.file);
               if (
                 newMessage.receiver &&
                 !connectedPeers.includes(newMessage.sender)

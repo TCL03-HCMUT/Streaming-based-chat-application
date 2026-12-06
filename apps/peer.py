@@ -18,7 +18,19 @@ peers = {}
 connected_peers = set()
 channels = ["connected"]
 messages = []
+files = {}
 peer_lock = Lock()
+
+
+def save_message(msg):
+    # Direct: {sender, receiver, ip, port, text, file?:{name, data}}
+    # Broadcast: {sender, chanel, text, file?:{name, data}}
+    saved = msg.copy()
+    if "file" in msg and isinstance(msg["file"], dict):
+        file_name = msg["file"].get("name", "")
+        files[file_name] = msg["file"].get("data", "")
+        saved["file"] = file_name
+    messages.append(saved)
 
 
 def send_request(method, host, port, path, payload=None, cookie=""):
@@ -127,6 +139,15 @@ def get_messages(headers="guest", body="anonymous"):
     return json.dumps({"messages": messages}).encode("utf-8"), 200
 
 
+@app.route('/get-file/', methods=['POST'])
+def get_file(headers="guest", body="anonymous"):
+    info = json.loads(body)
+    name = info.get("name", "")
+    with peer_lock:
+        data = files.get(name, "")
+    return json.dumps({"name": name, "data": data}).encode("utf-8"), 200
+
+
 @app.route('/connect-peer/', methods=['POST'])
 def connect_peer(headers="guest", body="anonymous"):
     info = json.loads(body)
@@ -149,7 +170,7 @@ def send_peer(headers="guest", body="anonymous"):
     info["sender"] = current_user
     send_request("POST", info["ip"], info["port"], "/add-message/", info)
     with peer_lock:
-        messages.append(info)
+        save_message(info)
     return json.dumps({}).encode("utf-8"), 200
 
 
@@ -157,7 +178,7 @@ def send_peer(headers="guest", body="anonymous"):
 def add_message(headers="guest", body="anonymous"):
     info = json.loads(body)
     with peer_lock:
-        messages.append(info)
+        save_message(info)
     return json.dumps({}).encode("utf-8"), 200
 
 
@@ -175,8 +196,10 @@ def broadcast_peer(headers="guest", body="anonymous"):
         "channel": info.get("channel"),
         "text": info.get("text", ""),
     }
+    if "file" in info:
+        msg["file"] = info["file"]
     with peer_lock:
-        messages.append(msg)
+        save_message(msg)
         if msg["channel"] == "connected":
             targets = [{"ip": k[0], "port": k[1]} for k in connected_peers]
         else:
