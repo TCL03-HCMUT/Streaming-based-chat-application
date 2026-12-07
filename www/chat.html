@@ -6,13 +6,15 @@
   </head>
   <body>
     <h2>StreapRous</h2>
-    <p id="notification" style="color: blue"></p>
-    <progress
-      id="file-progress"
-      value="0"
-      max="100"
-      style="display: none"
-    ></progress>
+    <div style="position: sticky; top: 0; background: white; padding: 4px 0">
+      <p id="notification" style="color: blue; margin: 4px 0"></p>
+      <progress
+        id="file-progress"
+        value="0"
+        max="100"
+        style="display: none"
+      ></progress>
+    </div>
 
     <div id="login-box">
       <h3>Login</h3>
@@ -52,6 +54,9 @@
       <br />
       Message: <input type="text" id="channel-message" style="width: 300px" />
       <input type="file" id="channel-file" />
+      <button onclick="document.getElementById('channel-file').value = ''">
+        Clear
+      </button>
       <button onclick="broadcastPeer()">Broadcast</button>
 
       <h3>Direct peer</h3>
@@ -70,6 +75,9 @@
       <br />
       Message: <input type="text" id="peer-message" style="width: 300px" />
       <input type="file" id="peer-file" />
+      <button onclick="document.getElementById('peer-file').value = ''">
+        Clear
+      </button>
       <button onclick="sendDirectPeer()">Send Direct</button>
     </div>
 
@@ -80,6 +88,7 @@
       let channels = ["connected"];
       let allMessages = [];
       let lastCount = 0;
+      let sending = false;
 
       async function api(method, path, data) {
         const options = {
@@ -211,48 +220,60 @@
       }
 
       async function broadcastPeer() {
-        const text = document.getElementById("channel-message").value;
-        const fileInput = document.getElementById("channel-file");
-        const file = await readFile(fileInput);
-        if (!text && !file) return;
-        const channel = document.getElementById("channel-select").value;
-        if (channel !== "connected") {
-          try {
-            await getList();
-          } catch (error) {}
+        if (sending) return;
+        sending = true;
+        try {
+          const text = document.getElementById("channel-message").value;
+          const fileInput = document.getElementById("channel-file");
+          const file = await readFile(fileInput);
+          if (!text && !file) return;
+          const channel = document.getElementById("channel-select").value;
+          if (channel !== "connected") {
+            try {
+              await getList();
+            } catch (error) {}
+          }
+          const payload = { channel: channel, text: text };
+          if (file) {
+            await uploadFileChunks(file);
+            payload.file = file.name;
+          }
+          await api("POST", "/broadcast-peer/", payload);
+          document.getElementById("channel-message").value = "";
+          fileInput.value = "";
+          await getMessages();
+        } finally {
+          sending = false;
         }
-        const payload = { channel: channel, text: text };
-        if (file) {
-          await uploadFileChunks(file);
-          payload.file = file.name;
-        }
-        await api("POST", "/broadcast-peer/", payload);
-        document.getElementById("channel-message").value = "";
-        fileInput.value = "";
-        await getMessages();
       }
 
       async function sendDirectPeer() {
-        const text = document.getElementById("peer-message").value;
-        const fileInput = document.getElementById("peer-file");
-        const file = await readFile(fileInput);
-        const peerName = document.getElementById("peer-select").value;
-        const peer = peers.find((p) => p.username === peerName);
-        if ((!text && !file) || !peer) return;
-        const payload = {
-          receiver: peer.username,
-          text: text,
-          ip: peer.ip,
-          port: peer.port,
-        };
-        if (file) {
-          await uploadFileChunks(file);
-          payload.file = file.name;
+        if (sending) return;
+        sending = true;
+        try {
+          const text = document.getElementById("peer-message").value;
+          const fileInput = document.getElementById("peer-file");
+          const file = await readFile(fileInput);
+          const peerName = document.getElementById("peer-select").value;
+          const peer = peers.find((p) => p.username === peerName);
+          if ((!text && !file) || !peer) return;
+          const payload = {
+            receiver: peer.username,
+            text: text,
+            ip: peer.ip,
+            port: peer.port,
+          };
+          if (file) {
+            await uploadFileChunks(file);
+            payload.file = file.name;
+          }
+          await api("POST", "/send-peer/", payload);
+          document.getElementById("peer-message").value = "";
+          fileInput.value = "";
+          await getMessages();
+        } finally {
+          sending = false;
         }
-        await api("POST", "/send-peer/", payload);
-        document.getElementById("peer-message").value = "";
-        fileInput.value = "";
-        await getMessages();
       }
 
       function renderMessages() {
