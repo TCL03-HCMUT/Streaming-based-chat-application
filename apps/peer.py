@@ -1,4 +1,5 @@
 import json
+import uuid
 from threading import Lock, Thread
 from daemon import StreapRous
 from streaprous_socket.streaprous_raw_connection import (
@@ -24,14 +25,14 @@ file_chunks = {}
 peer_lock = Lock()
 
 
-def send_file_chunks(peer_ip, peer_port, name):
+def send_file_chunks(peer_ip, peer_port, file_id):
     with peer_lock:
-        data = files.get(name, "")
+        data = files.get(file_id, "")
     total = max(1, (len(data) + CHUNK_SIZE - 1) // CHUNK_SIZE)
     for i in range(total):
         chunk = data[i * CHUNK_SIZE:(i + 1) * CHUNK_SIZE]
         send_request("POST", peer_ip, peer_port, "/add-chunk/", {
-            "name": name,
+            "id": file_id,
             "index": i,
             "total": total,
             "data": chunk,
@@ -147,27 +148,29 @@ def get_messages(headers="guest", body="anonymous"):
 @app.route('/add-chunk/', methods=['POST'])
 def add_chunk(headers="guest", body="anonymous"):
     info = json.loads(body)
-    name = info.get("name", "")
+    file_id = info.get("id", "")
+    if not file_id:
+        file_id = str(uuid.uuid4())
     index = info.get("index", 0)
     total = info.get("total", 1)
     chunk = info.get("data", "")
     with peer_lock:
-        if name not in file_chunks:
-            file_chunks[name] = {}
-        file_chunks[name][index] = chunk
-        if len(file_chunks[name]) == total:
-            files[name] = "".join(file_chunks[name][i] for i in range(total))
-            del file_chunks[name]
-    return json.dumps({}).encode("utf-8"), 200
+        if file_id not in file_chunks:
+            file_chunks[file_id] = {}
+        file_chunks[file_id][index] = chunk
+        if len(file_chunks[file_id]) == total:
+            files[file_id] = "".join(file_chunks[file_id][i] for i in range(total))
+            del file_chunks[file_id]
+    return json.dumps({"id": file_id}).encode("utf-8"), 200
 
 
 @app.route('/get-file/', methods=['POST'])
 def get_file(headers="guest", body="anonymous"):
     info = json.loads(body)
-    name = info.get("name", "")
+    file_id = info.get("id", "")
     with peer_lock:
-        data = files.get(name, "")
-    return json.dumps({"name": name, "data": data}).encode("utf-8"), 200
+        data = files.get(file_id, "")
+    return json.dumps({"id": file_id, "data": data}).encode("utf-8"), 200
 
 
 @app.route('/connect-peer/', methods=['POST'])
@@ -191,7 +194,7 @@ def send_peer(headers="guest", body="anonymous"):
     
     info["sender"] = current_user
     if "file" in info:
-        send_file_chunks(info["ip"], info["port"], info["file"])
+        send_file_chunks(info["ip"], info["port"], info["file"]["id"])
     send_request("POST", info["ip"], info["port"], "/add-message/", info)
     with peer_lock:
         messages.append(info)
@@ -210,7 +213,7 @@ def send_to_peer(peer, msg):
     if peer["ip"] == app.ip and peer["port"] == app.port:
         return
     if "file" in msg:
-        send_file_chunks(peer["ip"], peer["port"], msg["file"])
+        send_file_chunks(peer["ip"], peer["port"], msg["file"]["id"])
     send_request("POST", peer["ip"], peer["port"], "/add-message/", msg)
 
 

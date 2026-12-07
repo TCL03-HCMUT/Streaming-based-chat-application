@@ -187,11 +187,11 @@
         });
       }
 
-      async function downloadFile(name) {
-        const data = await api("POST", "/get-file/", { name: name });
+      async function downloadFile(id, name) {
+        const data = await api("POST", "/get-file/", { id: id });
         const a = document.createElement("a");
         a.href = data.data;
-        a.download = data.name;
+        a.download = name;
         document.body.appendChild(a);
         a.click();
         a.remove();
@@ -199,24 +199,27 @@
 
       async function uploadFileChunks(file) {
         const CHUNK_SIZE = 32768;
+        let id = "";
         const total = Math.max(1, Math.ceil(file.data.length / CHUNK_SIZE));
         const bar = document.getElementById("file-progress");
         bar.style.display = "inline-block";
         bar.value = 0;
         for (let i = 0; i < total; i++) {
           const chunk = file.data.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE);
-          await api("POST", "/add-chunk/", {
-            name: file.name,
+          const res = await api("POST", "/add-chunk/", {
+            id: id,
             index: i,
             total: total,
             data: chunk,
           });
+          id = res.id;
           const percent = Math.round(((i + 1) / total) * 100);
           bar.value = percent;
           document.getElementById("notification").textContent =
             "Uploading " + file.name + ": " + percent + "%";
         }
         bar.style.display = "none";
+        return { id: id, name: file.name };
       }
 
       async function broadcastPeer() {
@@ -235,8 +238,7 @@
           }
           const payload = { channel: channel, text: text };
           if (file) {
-            await uploadFileChunks(file);
-            payload.file = file.name;
+            payload.file = await uploadFileChunks(file);
           }
           await api("POST", "/broadcast-peer/", payload);
           document.getElementById("channel-message").value = "";
@@ -264,8 +266,7 @@
             port: peer.port,
           };
           if (file) {
-            await uploadFileChunks(file);
-            payload.file = file.name;
+            payload.file = await uploadFileChunks(file);
           }
           await api("POST", "/send-peer/", payload);
           document.getElementById("peer-message").value = "";
@@ -292,10 +293,10 @@
             const link = document.createElement("a");
             link.href = "#";
             link.textContent =
-              (message.text ? " " : "") + "[" + message.file + "]";
+              (message.text ? " " : "") + "[" + message.file.name + "]";
             link.onclick = (e) => {
               e.preventDefault();
-              downloadFile(message.file);
+              downloadFile(message.file.id, message.file.name);
             };
             div.appendChild(link);
           }
@@ -361,7 +362,7 @@
                 "New message from " +
                 newMessage.sender +
                 ": " +
-                (newMessage.text || "[File] " + newMessage.file);
+                (newMessage.text || "[File] " + newMessage.file.name);
               if (
                 newMessage.receiver &&
                 !connectedPeers.includes(newMessage.sender)
