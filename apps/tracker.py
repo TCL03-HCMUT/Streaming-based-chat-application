@@ -75,7 +75,6 @@ def get_list(headers="guest", body="anonymous"):
 
 
 def create_tracker(ip, port):
-    print("[Tracker] Making DH parameters (p, g), this can take a while...")
     setup()   # new DH parameters + key pair of the tracker
     app.prepare_address(ip, port)
     app.run()

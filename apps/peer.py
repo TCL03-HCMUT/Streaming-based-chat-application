@@ -81,13 +81,12 @@ def pub_of(ip, port):
 def login(headers="guest", body="anonymous"):
     print("[Peer] Send login to tracker {}".format(tracker_addr))
     info = json.loads(body)
-    # Get the tracker's public key (not encrypted), then talk to it with DH
     global tracker_pub
     res, status = send_request("GET", tracker_addr[0], tracker_addr[1], "/public-key/", encrypt=False)
     if status != 200:
         return res.encode("utf-8"), status
     info_dh = json.loads(res)
-    setup(int(info_dh["p"], 16), info_dh["g"])   # same (p, g) as the tracker, new key pair
+    setup(info_dh["p"], info_dh["g"])   # same (p, g) as the tracker, new key pair
     tracker_pub = info_dh["pub"]
     res, status = send_request("POST", tracker_addr[0], tracker_addr[1], "/login/", info,
                                peer_pub=tracker_pub)
