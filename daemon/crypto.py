@@ -10,12 +10,12 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 NONCE_LEN = 12
 TAG_LEN = 16
 
-PARAMS = None       # DH parameters (p, g)
-MY_PRIVATE = None   # private key a and public key A
+PARAMS = None       # (p, g)
+MY_PRIVATE = None   # private_key a, public_key A
 
 
 class CryptoError(Exception):
-    """Raised when an encrypted payload cannot be trusted."""
+    pass
 
 
 def setup(p=None, g=2):
