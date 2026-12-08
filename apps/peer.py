@@ -1,4 +1,5 @@
 import json
+import uuid
 from threading import Lock, Thread
 from daemon import StreapRous
 from daemon.crypto import encrypt_bytes, decrypt_bytes, pair_key, not_encrypted, setup, my_public
@@ -20,7 +21,25 @@ peers = {}
 connected_peers = set()
 channels = ["connected"]
 messages = []
+files = {}
+file_chunks = {}
 peer_lock = Lock()
+
+CHUNK_SIZE = 32768
+
+
+def send_file_chunks(peer_ip, peer_port, file_id, peer_pub):
+    with peer_lock:
+        data = files.get(file_id, "")
+    total = max(1, (len(data) + CHUNK_SIZE - 1) // CHUNK_SIZE)
+    for i in range(total):
+        chunk = data[i * CHUNK_SIZE:(i + 1) * CHUNK_SIZE]
+        send_request("POST", peer_ip, peer_port, "/add-chunk/", {
+            "id": file_id,
+            "index": i,
+            "total": total,
+            "data": chunk
+        },peer_pub)
 
 
 def send_request(method, host, port, path, payload=None, cookie="", peer_pub=None, encrypt=True):
@@ -162,6 +181,34 @@ def get_messages(headers="guest", body="anonymous"):
     return json.dumps({"messages": messages}).encode("utf-8"), 200
 
 
+@app.route('/add-chunk/', methods=['POST'])
+def add_chunk(headers="guest", body="anonymous"):
+    info = json.loads(body)
+    file_id = info.get("id", "")
+    if not file_id:
+        file_id = str(uuid.uuid4())
+    index = info.get("index", 0)
+    total = info.get("total", 1)
+    chunk = info.get("data", "")
+    with peer_lock:
+        if file_id not in file_chunks:
+            file_chunks[file_id] = {}
+        file_chunks[file_id][index] = chunk
+        if len(file_chunks[file_id]) == total:
+            files[file_id] = "".join(file_chunks[file_id][i] for i in range(total))
+            del file_chunks[file_id]
+    return json.dumps({"id": file_id}).encode("utf-8"), 200
+
+
+@app.route('/get-file/', methods=['POST'])
+def get_file(headers="guest", body="anonymous"):
+    info = json.loads(body)
+    file_id = info.get("id", "")
+    with peer_lock:
+        data = files.get(file_id, "")
+    return json.dumps({"id": file_id, "data": data}).encode("utf-8"), 200
+
+
 @app.route('/connect-peer/', methods=['POST'])
 def connect_peer(headers="guest", body="anonymous"):
     info = json.loads(body)
@@ -183,10 +230,13 @@ def send_peer(headers="guest", body="anonymous"):
         return json.dumps({"error": "Peer not connected"}).encode("utf-8"), 403
     
     info["sender"] = current_user
+    if "file" in info:
+        send_file_chunks(info["ip"], info["port"], info["file"]["id"], peer_pub=pub_of(info["ip"], info["port"]))
     res, status = send_request("POST", info["ip"], info["port"], "/add-message/", info,
                                peer_pub=pub_of(info["ip"], info["port"]))
     if status != 200:
         return res.encode("utf-8"), status
+    
     with peer_lock:
         messages.append(info)
     return json.dumps({}).encode("utf-8"), 200
@@ -205,6 +255,8 @@ def add_message(headers="guest", body="anonymous"):
 def send_to_peer(peer, msg):
     if peer["ip"] == app.ip and peer["port"] == app.port:
         return
+    if "file" in msg:
+        send_file_chunks(peer["ip"], peer["port"], msg["file"]["id"], peer_pub=pub_of(peer["ip"], peer["port"]))
     send_request("POST", peer["ip"], peer["port"], "/add-message/", msg,
                  peer_pub=pub_of(peer["ip"], peer["port"]))
 
@@ -217,6 +269,8 @@ def broadcast_peer(headers="guest", body="anonymous"):
         "channel": info.get("channel"),
         "text": info.get("text", ""),
     }
+    if "file" in info:
+        msg["file"] = info["file"]
     with peer_lock:
         messages.append(msg)
         if msg["channel"] == "connected":
