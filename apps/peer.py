@@ -1,6 +1,7 @@
 import json
 from threading import Lock, Thread
 from daemon import StreapRous
+from daemon.crypto import encrypt_bytes, decrypt_bytes, pair_key, not_encrypted, setup, my_public
 from streaprous_socket.streaprous_raw_connection import (
     create_raw_socket,
     connect,
@@ -13,6 +14,7 @@ app = StreapRous()
 raw_sock = None
 
 tracker_addr = None
+tracker_pub = None
 current_user = ""
 peers = {}
 connected_peers = set()
@@ -21,45 +23,74 @@ messages = []
 peer_lock = Lock()
 
 
-def send_request(method, host, port, path, payload=None, cookie=""):
+def send_request(method, host, port, path, payload=None, cookie="", peer_pub=None, encrypt=True):
+    """Send one HTTP request to another node and return (body, status).
+    peer_pub: public key of the receiver; the AES key is DH(my key, peer_pub)."""
     global raw_sock
+    if encrypt and not peer_pub:
+        return json.dumps({"error": "No public key for {}:{}".format(host, port)}), 500
+    key = pair_key(peer_pub) if encrypt else None
     body = json.dumps(payload) if payload is not None else ""
+    if body and encrypt:
+        body = encrypt_bytes(body.encode("utf-8"), key).decode("ascii")
     req = (
         "{} {} HTTP/1.1\r\n"
         "Host: {}:{}\r\n"
         "Content-Type: application/json\r\n"
         "Content-Length: {}\r\n"
         "Cookie: {}\r\n"
+        "{}"
         "Connection: close\r\n"
         "\r\n"
         "{}"
-    ).format(method, path, host, port, len(body.encode("utf-8")), cookie, body)
+    ).format(method, path, host, port, len(body.encode("utf-8")), cookie,
+             "X-Encrypted: 1\r\nX-Pub: {}\r\n".format(my_public()) if encrypt else "", body)
 
     if raw_sock is None:
         raw_sock = create_raw_socket()
     conn_info = connect(raw_sock, app.ip, app.port, host, port)
     if conn_info is None:
-        return "", 500
-    run_conn_send(raw_sock, conn_info, req.encode("utf-8"))
+        return json.dumps({"error": "Cannot reach {}:{}".format(host, port)}), 500
+
     res = b""
-    while True:
-        chunk = run_conn_recv(raw_sock, conn_info)
-        if not chunk:
-            break
-        res += chunk
-    close_connection(raw_sock, conn_info)
-    msg = res.decode("utf-8")
-    head, body = msg.split("\r\n\r\n", 1)
-    status_line = head.split("\r\n")[0]
-    status = status_line.split(" ")[1]
-    return body, int(status)
+    try:
+        run_conn_send(raw_sock, conn_info, req.encode("utf-8"))
+        while True:
+            chunk = run_conn_recv(raw_sock, conn_info)
+            if not chunk:
+                break
+            res += chunk
+    finally:
+        close_connection(raw_sock, conn_info)
+
+    if b"\r\n\r\n" not in res:
+        return json.dumps({"error": "No answer from {}:{}".format(host, port)}), 500
+    head, body = res.decode("utf-8").split("\r\n\r\n", 1)
+    status = int(head.split("\r\n")[0].split(" ")[1])
+    if body and encrypt:
+        body = decrypt_bytes(body.encode("ascii"), key).decode("utf-8")  # CryptoError -> 403
+    return body, status
+
+
+def pub_of(ip, port):
+    """Public key of a peer, from the list the tracker gave us."""
+    return peers.get((ip, port), {}).get("pub")
 
 
 @app.route('/login/', methods=['POST'])
 def login(headers="guest", body="anonymous"):
     print("[Peer] Send login to tracker {}".format(tracker_addr))
     info = json.loads(body)
-    res, status = send_request("POST", tracker_addr[0], tracker_addr[1], "/login/", info)
+    # Get the tracker's public key (not encrypted), then talk to it with DH
+    global tracker_pub
+    res, status = send_request("GET", tracker_addr[0], tracker_addr[1], "/public-key/", encrypt=False)
+    if status != 200:
+        return res.encode("utf-8"), status
+    info_dh = json.loads(res)
+    setup(int(info_dh["p"], 16), info_dh["g"])   # same (p, g) as the tracker, new key pair
+    tracker_pub = info_dh["pub"]
+    res, status = send_request("POST", tracker_addr[0], tracker_addr[1], "/login/", info,
+                               peer_pub=tracker_pub)
     if status != 200:
         return res.encode("utf-8"), status
 
@@ -79,7 +110,8 @@ def submit_info(headers="guest", body="anonymous"):
         "ip": app.ip,
         "port": app.port,
         "channels": channels,
-    }, headers.get("cookie", ""))
+        "pub": my_public(),
+    }, headers.get("cookie", ""), peer_pub=tracker_pub)
     return res.encode("utf-8"), status
 
 
@@ -93,12 +125,15 @@ def add_channel(headers="guest", body="anonymous"):
         "ip": app.ip,
         "port": app.port,
         "channels": channels,
-    }, headers.get("cookie", ""))
+        "pub": my_public(),
+    }, headers.get("cookie", ""), peer_pub=tracker_pub)
     return res.encode("utf-8"), status
 
 
 @app.route('/add-peer/', methods=['POST'])
 def add_peer(headers="guest", body="anonymous"):
+    if not_encrypted(headers):
+        return json.dumps({"error": "Encryption required"}).encode("utf-8"), 403
     info = json.loads(body)
     peer_ip = info.get("ip")
     peer_port = info.get("port")
@@ -109,7 +144,8 @@ def add_peer(headers="guest", body="anonymous"):
 
 @app.route('/get-list/', methods=['GET'])
 def get_list(headers="guest", body="anonymous"):
-    res, status = send_request("GET", tracker_addr[0], tracker_addr[1], "/get-list/", cookie=headers.get("cookie", ""))
+    res, status = send_request("GET", tracker_addr[0], tracker_addr[1], "/get-list/", cookie=headers.get("cookie", ""),
+                               peer_pub=tracker_pub)
     if status != 200:
         return res.encode("utf-8"), status
 
@@ -136,7 +172,8 @@ def connect_peer(headers="guest", body="anonymous"):
     with peer_lock:
         connected_peers.add(key)
         
-    send_request("POST", peer_ip, peer_port, "/add-peer/", {"ip": app.ip, "port": app.port})
+    send_request("POST", peer_ip, peer_port, "/add-peer/", {"ip": app.ip, "port": app.port},
+                 peer_pub=pub_of(peer_ip, peer_port))
     return json.dumps({}).encode("utf-8"), 200
 
 
@@ -147,7 +184,10 @@ def send_peer(headers="guest", body="anonymous"):
         return json.dumps({"error": "Peer not connected"}).encode("utf-8"), 403
     
     info["sender"] = current_user
-    send_request("POST", info["ip"], info["port"], "/add-message/", info)
+    res, status = send_request("POST", info["ip"], info["port"], "/add-message/", info,
+                               peer_pub=pub_of(info["ip"], info["port"]))
+    if status != 200:
+        return res.encode("utf-8"), status
     with peer_lock:
         messages.append(info)
     return json.dumps({}).encode("utf-8"), 200
@@ -155,6 +195,8 @@ def send_peer(headers="guest", body="anonymous"):
 
 @app.route('/add-message/', methods=['POST'])
 def add_message(headers="guest", body="anonymous"):
+    if not_encrypted(headers):
+        return json.dumps({"error": "Encryption required"}).encode("utf-8"), 403
     info = json.loads(body)
     with peer_lock:
         messages.append(info)
@@ -164,7 +206,8 @@ def add_message(headers="guest", body="anonymous"):
 def send_to_peer(peer, msg):
     if peer["ip"] == app.ip and peer["port"] == app.port:
         return
-    send_request("POST", peer["ip"], peer["port"], "/add-message/", msg)
+    send_request("POST", peer["ip"], peer["port"], "/add-message/", msg,
+                 peer_pub=pub_of(peer["ip"], peer["port"]))
 
 
 @app.route('/broadcast-peer/', methods=['POST'])

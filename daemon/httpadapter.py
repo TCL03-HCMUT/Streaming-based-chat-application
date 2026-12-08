@@ -23,8 +23,10 @@ Request and Response objects to handle client-server communication.
 from .request import Request
 from .response import Response
 from .dictionary import CaseInsensitiveDict
+from .crypto import encrypt_bytes, decrypt_bytes, pair_key, CryptoError
 
 import asyncio
+import json
 import inspect
 import time
 
@@ -187,45 +189,58 @@ class HttpAdapter:
                 body_part += chunk
             data = header_part + b"\r\n\r\n" + body_part
 
-        # Prepare request
-        msg = data.decode("utf-8")
-        req.prepare(msg, routes)
-        
-        # Handle request hook
-        if req.hook:
-            #
-            # TODO: handle for App hook here
-            #
-            result = req.hook(req.headers, req.body)
-            if isinstance(result, tuple):
+        # Prepare request, decrypt it and call the handler.
+        # Every error is turned into an HTTP status code here, so the
+        # client always gets an answer and the server never crashes.
+        encrypted = False
+        key = None
+        try:
+            msg = data.decode("utf-8")
+            req.prepare(msg, routes)
+            encrypted = req.headers.get("x-encrypted") == "1"
+            # Key = DH(my private key, sender's public key from X-Pub)
+            if encrypted:
+                key = pair_key(req.headers.get("x-pub", ""))
+            if encrypted and req.body:
+                req.body = decrypt_bytes(req.body.encode("utf-8"), key).decode("utf-8")
+
+            if req.hook:
+                result = req.hook(req.headers, req.body)
+                if not isinstance(result, tuple):
+                    result = (result, 200)
+            else:
+                result = None  # no route: serve a static file
+        except CryptoError as e:
+            print("[HttpAdapter] Security error: {}".format(e))
+            result = (json.dumps({"error": str(e)}).encode("utf-8"), 403)
+        except (json.JSONDecodeError, KeyError, UnicodeDecodeError) as e:
+            print("[HttpAdapter] Bad request: {}".format(e))
+            result = (json.dumps({"error": "Bad Request"}).encode("utf-8"), 400)
+        except Exception as e:
+            print("[HttpAdapter] Handler error: {}".format(e))
+            result = (json.dumps({"error": "Internal Server Error"}).encode("utf-8"), 500)
+
+        try:
+            if result is None:
+                response = resp.build_response(req)
+            else:
                 body = result[0]
                 status = result[1]
                 cookie = result[2] if len(result) > 2 else None
+                # An encrypted request always gets an encrypted answer (errors too)
+                if key and body:
+                    body = encrypt_bytes(body, key)
                 response = resp.build_response(req, body, status, cookie)
-            else:
-                response = resp.build_response(req, result)
-        else:
-            # Build response - returns bytes
-            response = resp.build_response(req)
-        
-        # Send response using streaprous raw connection
-        response = response if isinstance(response, bytes) else response.encode("utf-8")
-        print(f"[HttpAdapter] HTTP Response ({len(response)} bytes): {response[:200]}")
-        #
-        # TODO run_conn_send packet
-        # run_conn_send(..)
-        run_conn_send(raw_socket, conn_info, response)
-        
-        
-        # Wait longer to ensure response is transmitted, client processes it, and sends ACK
-        import time
-        time.sleep(0.1)
-        
-        # Close connection with FIN packet
-        #
-        # TODO run_conn_send packet
-        # close_connection(...)
-        close_connection(raw_socket, conn_info)
+
+            response = response if isinstance(response, bytes) else response.encode("utf-8")
+            print(f"[HttpAdapter] HTTP Response ({len(response)} bytes): {response[:200]}")
+            run_conn_send(raw_socket, conn_info, response)
+        except Exception as e:
+            print("[HttpAdapter] Could not send response: {}".format(e))
+        finally:
+            # Give the last ACK time to arrive, then close with FIN
+            time.sleep(0.1)
+            close_connection(raw_socket, conn_info)
 
     async def handle_client_coroutine(self, reader, writer):
         """
