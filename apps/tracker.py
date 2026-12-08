@@ -13,7 +13,6 @@ tracker_lock = Lock()
 
 @app.route('/public-key/', methods=['GET'])
 def public_key(headers="guest", body="anonymous"):
-    """Not encrypted: gives the DH parameters (p, g) and the tracker's public key."""
     return json.dumps(params_info()).encode("utf-8"), 200
 
 
