@@ -17,12 +17,13 @@ tracker_addr = None
 current_user = ""
 peers = {}
 connected_peers = set()
-CHUNK_SIZE = 32768
 channels = ["connected"]
 messages = []
 files = {}
 file_chunks = {}
 peer_lock = Lock()
+
+CHUNK_SIZE = 32768
 
 
 def send_file_chunks(peer_ip, peer_port, file_id):

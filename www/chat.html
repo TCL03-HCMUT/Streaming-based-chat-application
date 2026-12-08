@@ -32,6 +32,27 @@
       <select id="connect-select"></select>
       <button onclick="connectPeer()">Connect Peer</button>
 
+      <h3>Direct peer</h3>
+      Connected Peer:
+      <select id="peer-select" onchange="renderMessages()"></select>
+      <div
+        id="peer-window"
+        style="
+          border: 1px solid;
+          height: 150px;
+          overflow-y: scroll;
+          padding: 8px;
+          margin-top: 6px;
+        "
+      ></div>
+      <br />
+      Message: <input type="text" id="peer-message" style="width: 300px" />
+      <input type="file" id="peer-file" />
+      <button onclick="document.getElementById('peer-file').value = ''">
+        Clear
+      </button>
+      <button onclick="sendDirectPeer()">Send Direct</button>
+
       <h3>Channel / Broadcast</h3>
       Add Channel:
       <input type="text" id="new-channel" placeholder="channel name" />
@@ -58,27 +79,6 @@
         Clear
       </button>
       <button onclick="broadcastPeer()">Broadcast</button>
-
-      <h3>Direct peer</h3>
-      Connected Peer:
-      <select id="peer-select" onchange="renderMessages()"></select>
-      <div
-        id="peer-window"
-        style="
-          border: 1px solid;
-          height: 150px;
-          overflow-y: scroll;
-          padding: 8px;
-          margin-top: 6px;
-        "
-      ></div>
-      <br />
-      Message: <input type="text" id="peer-message" style="width: 300px" />
-      <input type="file" id="peer-file" />
-      <button onclick="document.getElementById('peer-file').value = ''">
-        Clear
-      </button>
-      <button onclick="sendDirectPeer()">Send Direct</button>
     </div>
 
     <script>
@@ -119,6 +119,7 @@
           document.getElementById("notification").textContent =
             "Logged in with name: " + username;
           currentUser = username;
+          setInterval(getMessages, 2000);
         } catch (error) {
           document.getElementById("notification").textContent =
             "Login failed: " + error.message;
@@ -131,7 +132,6 @@
         document.getElementById("notification").textContent =
           "Submitted info to tracker";
         await getList();
-        setInterval(getMessages, 2000);
       }
 
       async function connectPeer() {
