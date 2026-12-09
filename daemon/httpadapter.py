@@ -23,6 +23,7 @@ Request and Response objects to handle client-server communication.
 from .request import Request
 from .response import Response
 from .dictionary import CaseInsensitiveDict
+from .crypto import pair_key, encrypt_bytes, decrypt_bytes
 
 import asyncio
 import inspect
@@ -190,6 +191,12 @@ class HttpAdapter:
         # Prepare request
         msg = data.decode("utf-8")
         req.prepare(msg, routes)
+
+        key = None
+        if req.headers.get("x-encrypted") == "1":
+            key = pair_key(req.headers.get("x-pub"))
+            if req.body:
+                req.body = decrypt_bytes(req.body.encode("utf-8"), key).decode("utf-8")
         
         # Handle request hook
         if req.hook:
@@ -201,6 +208,8 @@ class HttpAdapter:
                 body = result[0]
                 status = result[1]
                 cookie = result[2] if len(result) > 2 else None
+                if key and body:
+                    body = encrypt_bytes(body, key)
                 response = resp.build_response(req, body, status, cookie)
             else:
                 response = resp.build_response(req, result)
