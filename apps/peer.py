@@ -45,7 +45,8 @@ def send_request(method, host, port, path, payload=None, cookie=""):
         raw_sock = create_raw_socket()
     conn_info = connect(raw_sock, app.ip, app.port, host, port)
     if conn_info is None:
-        return "", 500
+        print("[Peer] Connect timeout to {}:{}".format(host, port))
+        return json.dumps({"error": "Connect timeout"}), 500
     run_conn_send(raw_sock, conn_info, req.encode("utf-8"))
     res = b""
     while True:
@@ -198,10 +199,11 @@ def connect_peer(headers="guest", body="anonymous"):
     peer_ip = info.get("ip")
     peer_port = info.get("port")
     key = (peer_ip, peer_port)
+    res, status = send_request("POST", peer_ip, peer_port, "/add-peer/", {"ip": app.ip, "port": app.port})
+    if status != 200:
+        return json.dumps({"error": "Cannot connect to peer"}).encode("utf-8"), 500
     with peer_lock:
         connected_peers.add(key)
-        
-    send_request("POST", peer_ip, peer_port, "/add-peer/", {"ip": app.ip, "port": app.port})
     return json.dumps({}).encode("utf-8"), 200
 
 
@@ -214,7 +216,9 @@ def send_peer(headers="guest", body="anonymous"):
     info["sender"] = current_user
     if "file" in info:
         send_file_chunks(info["ip"], info["port"], info["file"]["id"])
-    send_request("POST", info["ip"], info["port"], "/add-message/", info)
+    res, status = send_request("POST", info["ip"], info["port"], "/add-message/", info)
+    if status != 200:
+        return json.dumps({"error": "Cannot send to peer"}).encode("utf-8"), 500
     with peer_lock:
         messages.append(info)
     return json.dumps({}).encode("utf-8"), 200

@@ -197,6 +197,7 @@ def run_backend(ip, port, routes, interface=None):
         interface = detect_interface(ip)
 
     # Process socket object using streaprous_raw_connection
+    server = None
     try:
         # Create raw socket
         server = create_raw_socket()
@@ -228,12 +229,17 @@ def run_backend(ip, port, routes, interface=None):
             )
             client_thread.start()
 
+    except KeyboardInterrupt:
+      print("\n[Backend] Shut down")
     except socket.error as e:
       print("Socket error: {}".format(e))
     except PermissionError:
       print("Permission error: Raw sockets require root privileges (sudo)")
     except Exception as e:
       print("Error: {}".format(e))
+    finally:
+      if server:
+        server.close()
 
 
 def run_backend_standard(ip, port, routes):

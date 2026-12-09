@@ -101,7 +101,12 @@
         }
         const response = await fetch(path, options);
         if (!response.ok) {
-          throw new Error("HTTP error " + response.status);
+          let errorMsg = "HTTP error " + response.status;
+          try {
+            const data = await response.json();
+            if (data.error) errorMsg = data.error;
+          } catch (e) {}
+          throw new Error(errorMsg);
         }
         return await response.json();
       }
@@ -127,11 +132,16 @@
       }
 
       async function submitInfo() {
-        await api("POST", "/submit-info/", {});
-        document.getElementById("submit-btn").disabled = true;
-        document.getElementById("notification").textContent =
-          "Submitted info to tracker";
-        await getList();
+        try {
+          await api("POST", "/submit-info/", {});
+          document.getElementById("submit-btn").disabled = true;
+          document.getElementById("notification").textContent =
+            "Submitted info to tracker";
+          await getList();
+        } catch (error) {
+          document.getElementById("notification").textContent =
+            "Submit info failed: " + error.message;
+        }
       }
 
       async function connectPeer() {
@@ -139,41 +149,51 @@
         const peerName = connectSelect.value;
         const peer = peers.find((p) => p.username === peerName);
         if (!peer) return;
-        await api("POST", "/connect-peer/", { ip: peer.ip, port: peer.port });
-        document.getElementById("notification").textContent =
-          "Connected to peer " +
-          peer.username +
-          " (" +
-          peer.ip +
-          ":" +
-          peer.port +
-          ")";
-        connectSelect.remove(connectSelect.selectedIndex);
-        const peerSelect = document.getElementById("peer-select");
-        const option = document.createElement("option");
-        option.value = peer.username;
-        option.textContent = peer.username;
-        peerSelect.appendChild(option);
-        peerSelect.value = peer.username;
-        connectedPeers.push(peer.username);
-        renderMessages();
+        try {
+          await api("POST", "/connect-peer/", { ip: peer.ip, port: peer.port });
+          document.getElementById("notification").textContent =
+            "Connected to peer " +
+            peer.username +
+            " (" +
+            peer.ip +
+            ":" +
+            peer.port +
+            ")";
+          connectSelect.remove(connectSelect.selectedIndex);
+          const peerSelect = document.getElementById("peer-select");
+          const option = document.createElement("option");
+          option.value = peer.username;
+          option.textContent = peer.username;
+          peerSelect.appendChild(option);
+          peerSelect.value = peer.username;
+          connectedPeers.push(peer.username);
+          renderMessages();
+        } catch (error) {
+          document.getElementById("notification").textContent =
+            "Connect peer failed: " + error.message;
+        }
       }
 
       async function joinChannel() {
         const channel = document.getElementById("new-channel").value;
         if (!channel) return;
-        await api("POST", "/add-channel/", { channel: channel });
-        document.getElementById("new-channel").value = "";
-        const channelSelect = document.getElementById("channel-select");
-        if (!channels.includes(channel)) {
-          channels.push(channel);
-          const option = document.createElement("option");
-          option.value = channel;
-          option.textContent = channel;
-          channelSelect.appendChild(option);
+        try {
+          await api("POST", "/add-channel/", { channel: channel });
+          document.getElementById("new-channel").value = "";
+          const channelSelect = document.getElementById("channel-select");
+          if (!channels.includes(channel)) {
+            channels.push(channel);
+            const option = document.createElement("option");
+            option.value = channel;
+            option.textContent = channel;
+            channelSelect.appendChild(option);
+          }
+          channelSelect.value = channel;
+          renderMessages();
+        } catch (error) {
+          document.getElementById("notification").textContent =
+            "Add channel failed: " + error.message;
         }
-        channelSelect.value = channel;
-        renderMessages();
       }
 
       function readFile(input) {
@@ -272,6 +292,9 @@
           document.getElementById("peer-message").value = "";
           fileInput.value = "";
           await getMessages();
+        } catch (error) {
+          document.getElementById("notification").textContent =
+            "Send direct failed: " + error.message;
         } finally {
           sending = false;
         }
@@ -317,37 +340,42 @@
       }
 
       async function getList() {
-        const data = await api("GET", "/get-list/");
-        peers = data.peers || [];
-        connectedPeers = data.connected_peers || [];
-        document.getElementById("peer-list").textContent = peers
-          .map((peer) => peer.username)
-          .join(", ");
+        try {
+          const data = await api("GET", "/get-list/");
+          peers = data.peers || [];
+          connectedPeers = data.connected_peers || [];
+          document.getElementById("peer-list").textContent = peers
+            .map((peer) => peer.username)
+            .join(", ");
 
-        const connectSelect = document.getElementById("connect-select");
-        connectSelect.innerHTML = "";
-        for (const peer of peers) {
-          if (
-            peer.username == currentUser ||
-            connectedPeers.includes(peer.username)
-          )
-            continue;
-          const option = document.createElement("option");
-          option.value = peer.username;
-          option.textContent = peer.username;
-          connectSelect.appendChild(option);
+          const connectSelect = document.getElementById("connect-select");
+          connectSelect.innerHTML = "";
+          for (const peer of peers) {
+            if (
+              peer.username == currentUser ||
+              connectedPeers.includes(peer.username)
+            )
+              continue;
+            const option = document.createElement("option");
+            option.value = peer.username;
+            option.textContent = peer.username;
+            connectSelect.appendChild(option);
+          }
+
+          const peerSelect = document.getElementById("peer-select");
+          peerSelect.innerHTML = "";
+          for (const username of connectedPeers) {
+            const option = document.createElement("option");
+            option.value = username;
+            option.textContent = username;
+            peerSelect.appendChild(option);
+          }
+
+          renderMessages();
+        } catch (error) {
+          document.getElementById("notification").textContent =
+            "Get peer list failed: " + error.message;
         }
-
-        const peerSelect = document.getElementById("peer-select");
-        peerSelect.innerHTML = "";
-        for (const username of connectedPeers) {
-          const option = document.createElement("option");
-          option.value = username;
-          option.textContent = username;
-          peerSelect.appendChild(option);
-        }
-
-        renderMessages();
       }
 
       async function getMessages() {
