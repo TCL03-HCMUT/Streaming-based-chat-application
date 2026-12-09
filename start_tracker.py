@@ -28,9 +28,7 @@ if __name__ == "__main__":
     next_trackers = []
     if args.next_trackers:
         for item in args.next_trackers.split(','):
-            item = item.strip()
-            if item:
-                h, p = item.split(':', 1)
-                next_trackers.append((h, int(p)))
+            next_ip, next_port = item.split(':', 1)
+            next_trackers.append((next_ip, int(next_port)))
 
     sys.exit(main(ip, port, next_trackers))

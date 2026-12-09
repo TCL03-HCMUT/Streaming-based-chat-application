@@ -292,7 +292,7 @@ def run_proxy(ip, port, routes):
     try:
         # proxy.bind((ip, port))
         # proxy.listen(50)
-        print("[Proxy] Listening on IP {} port {}".format(ip, port))
+        print("[Proxy] Listening on IP {} port {}".format(ip,port))
         while True:
             # conn, addr = proxy.accept()
             conn_info = accept(proxy, ip, port)

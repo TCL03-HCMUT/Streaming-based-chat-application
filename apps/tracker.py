@@ -43,17 +43,15 @@ def send_request(method, host, port, path, cookie="", visited=""):
             break
         res += chunk
     close_connection(raw_sock, conn_info)
-    msg = res.decode("utf-8", errors="ignore")
-    if "\r\n\r\n" not in msg:
-        return "", 500
+    msg = res.decode("utf-8")
     head, body = msg.split("\r\n\r\n", 1)
-    status = head.split("\r\n")[0].split(" ")[1]
+    status_line = head.split("\r\n")[0]
+    status = status_line.split(" ")[1]
     return body, int(status)
 
 
-def resolve_session(sid, visited_raw=""):
-    if not sid:
-        return None
+def check_session_recursive(sid, visited_raw=""):
+
     with tracker_lock:
         if sid in peers:
             return peers[sid]["username"]
@@ -68,20 +66,18 @@ def resolve_session(sid, visited_raw=""):
         if "{}:{}".format(next_ip, next_port) in visited:
             continue
         res, status = send_request("GET", next_ip, next_port, "/check-session/", "SID={}".format(sid), visited_header)
-        if status == 200 and res:
-            username = json.loads(res).get("username")
-            if username:
-                with tracker_lock:
-                    if sid not in peers:
-                        peers[sid] = {"username": username}
-                return username
+        if status == 200:
+            username = json.loads(res)["username"]
+            with tracker_lock:
+                peers[sid] = {"username": username}
+            return username
     return None
 
 
 @app.route('/check-session/', methods=['GET'])
 def check_session(headers="guest", body="anonymous"):
     sid = headers.get("cookies", {}).get("SID")
-    username = resolve_session(sid, headers.get("x-visited", ""))
+    username = check_session_recursive(sid, headers.get("x-visited", ""))
     if not username:
         return json.dumps({"error": "Unauthorized"}).encode("utf-8"), 401
     return json.dumps({"username": username}).encode("utf-8"), 200
@@ -112,7 +108,7 @@ def submit_info(headers="guest", body="anonymous"):
 @app.route('/add-list/', methods=['POST'])
 def add_list(headers="guest", body="anonymous"):
     sid = headers.get("cookies", {}).get("SID")
-    if not resolve_session(sid):
+    if not check_session_recursive(sid):
         return json.dumps({"error": "Unauthorized"}).encode("utf-8"), 401
 
     info = json.loads(body)
@@ -129,7 +125,7 @@ def add_list(headers="guest", body="anonymous"):
 @app.route('/get-list/', methods=['GET'])
 def get_list(headers="guest", body="anonymous"):
     sid = headers.get("cookies", {}).get("SID")
-    if not resolve_session(sid):
+    if not check_session_recursive(sid):
         return json.dumps({"error": "Unauthorized"}).encode("utf-8"), 401
 
     merged = {}
@@ -155,7 +151,7 @@ def get_list(headers="guest", body="anonymous"):
         if "{}:{}".format(next_ip, next_port) in visited:
             continue
         res, status = send_request("GET", next_ip, next_port, "/get-list/", "SID={}".format(sid), visited_header)
-        if status == 200 and res:
+        if status == 200:
             for p in json.loads(res).get("peers", []):
                 key = (p["ip"], p["port"])
                 if key not in merged:
@@ -169,9 +165,12 @@ def get_list(headers="guest", body="anonymous"):
     print("[Tracker] Get list:", active_peers)
     return json.dumps({"peers": active_peers}).encode("utf-8"), 200
 
-
+# Tracker initialization
 def create_tracker(ip, port, trackers=None):
     global next_trackers
-    next_trackers = trackers or []
+    if trackers is not None:
+        next_trackers = trackers
+    else:
+        next_trackers = []
     app.prepare_address(ip, port)
     app.run()
