@@ -2,6 +2,8 @@ import json
 import uuid
 from threading import Lock
 from daemon import StreapRous
+from daemon.crypto import setup, my_public
+from daemon import crypto
 
 app = StreapRous()
 
@@ -9,6 +11,10 @@ users = {}
 peers = {}
 tracker_lock = Lock()
 
+@app.route('/public-key/', methods=['GET'])
+def public_key(headers="guest", body="anonymous"):
+    numbers = crypto.PARAMS.parameter_numbers()
+    return json.dumps({"p": numbers.p, "g": numbers.g, "pub": my_public()}).encode("utf-8"), 200
 
 @app.route('/login/', methods=['POST'])
 def login(headers="guest", body="anonymous"):
@@ -44,6 +50,7 @@ def add_list(headers="guest", body="anonymous"):
             "ip": info.get("ip"),
             "port": info.get("port"),
             "channels": info.get("channels"),
+            "pub": info.get("pub"),
         })
     print("[Tracker] Add list:", peers)
     return json.dumps({}).encode("utf-8"), 200
@@ -61,5 +68,6 @@ def get_list(headers="guest", body="anonymous"):
 
 
 def create_tracker(ip, port):
+    setup() 
     app.prepare_address(ip, port)
     app.run()

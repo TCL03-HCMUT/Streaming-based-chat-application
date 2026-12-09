@@ -2,6 +2,7 @@ import json
 import uuid
 from threading import Lock, Thread
 from daemon import StreapRous
+from daemon.crypto import setup, my_public, pair_key, encrypt_bytes, decrypt_bytes
 from streaprous_socket.streaprous_raw_connection import (
     create_raw_socket,
     connect,
@@ -14,6 +15,7 @@ app = StreapRous()
 raw_sock = None
 
 tracker_addr = None
+tracker_pub = None
 current_user = ""
 peers = {}
 connected_peers = set()
@@ -30,16 +32,27 @@ CHUNK_SIZE = 32768
 def send_request(method, host, port, path, payload=None, cookie=""):
     global raw_sock
     body = json.dumps(payload) if payload is not None else ""
+    if (host, port) == tracker_addr:
+        receiver_pub = tracker_pub
+    else:
+        receiver_pub = peers.get((host, port), {}).get("pub")
+    key = pair_key(receiver_pub) if receiver_pub else None
+    crypto_header = ""
+    if key:
+        crypto_header = "X-Encrypted: 1\r\nX-Pub: {}\r\n".format(my_public())
+        if body:
+            body = encrypt_bytes(body.encode("utf-8"), key).decode("utf-8")
     req = (
         "{} {} HTTP/1.1\r\n"
         "Host: {}:{}\r\n"
         "Content-Type: application/json\r\n"
         "Content-Length: {}\r\n"
         "Cookie: {}\r\n"
+        "{}"
         "Connection: close\r\n"
         "\r\n"
         "{}"
-    ).format(method, path, host, port, len(body.encode("utf-8")), cookie, body)
+    ).format(method, path, host, port, len(body.encode("utf-8")), cookie, crypto_header, body)
 
     if raw_sock is None:
         raw_sock = create_raw_socket()
@@ -58,6 +71,8 @@ def send_request(method, host, port, path, payload=None, cookie=""):
     head, body = msg.split("\r\n\r\n", 1)
     status_line = head.split("\r\n")[0]
     status = status_line.split(" ")[1]
+    if key and body:
+        body = decrypt_bytes(body.encode("utf-8"), key).decode("utf-8")
     return body, int(status)
 
 
@@ -126,6 +141,12 @@ def add_chunk(headers="guest", body="anonymous"):
 def login(headers="guest", body="anonymous"):
     print("[Peer] Send login to tracker {}".format(tracker_addr))
     info = json.loads(body)
+    global tracker_pub
+    tracker_pub = None
+    res, status = send_request("GET", tracker_addr[0], tracker_addr[1], "/public-key/")
+    dh_info = json.loads(res)
+    setup(dh_info["p"], dh_info["g"])
+    tracker_pub = dh_info["pub"]
     res, status = send_request("POST", tracker_addr[0], tracker_addr[1], "/login/", info)
     if status != 200:
         return res.encode("utf-8"), status
@@ -145,6 +166,7 @@ def submit_info(headers="guest", body="anonymous"):
         "ip": app.ip,
         "port": app.port,
         "channels": channels,
+        "pub": my_public(),
     }, headers.get("cookie", ""))
     return res.encode("utf-8"), status
 
@@ -159,6 +181,7 @@ def add_channel(headers="guest", body="anonymous"):
         "ip": app.ip,
         "port": app.port,
         "channels": channels,
+        "pub": my_public(),
     }, headers.get("cookie", ""))
     return res.encode("utf-8"), status
 

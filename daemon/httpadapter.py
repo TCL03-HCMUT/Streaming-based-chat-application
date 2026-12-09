@@ -23,6 +23,7 @@ Request and Response objects to handle client-server communication.
 from .request import Request
 from .response import Response
 from .dictionary import CaseInsensitiveDict
+from .crypto import pair_key, encrypt_bytes, decrypt_bytes
 
 import asyncio
 import inspect
@@ -141,7 +142,7 @@ class HttpAdapter:
             print("[HttpAdapter] Error building response: {}".format(e))
             response = b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n"
 
-        #print("[HttpAdapter] Response content {}".format(response))
+        # print("[HttpAdapter] Response content {}".format(response))
         conn.sendall(response)
         conn.close()
 
@@ -171,7 +172,7 @@ class HttpAdapter:
             if not chunk:
                 break
             data += chunk
-        
+
         if not data:
             print("[HttpAdapter] No data received or connection closed")
             return
@@ -190,7 +191,13 @@ class HttpAdapter:
         # Prepare request
         msg = data.decode("utf-8")
         req.prepare(msg, routes)
-        
+
+        key = None
+        if req.headers.get("x-encrypted") == "1":
+            key = pair_key(req.headers.get("x-pub"))
+            if req.body:
+                req.body = decrypt_bytes(req.body.encode("utf-8"), key).decode("utf-8")
+
         # Handle request hook
         if req.hook:
             #
@@ -201,13 +208,15 @@ class HttpAdapter:
                 body = result[0]
                 status = result[1]
                 cookie = result[2] if len(result) > 2 else None
+                if key and body:
+                    body = encrypt_bytes(body, key)
                 response = resp.build_response(req, body, status, cookie)
             else:
                 response = resp.build_response(req, result)
         else:
             # Build response - returns bytes
             response = resp.build_response(req)
-        
+
         # Send response using streaprous raw connection
         response = response if isinstance(response, bytes) else response.encode("utf-8")
         print(f"[HttpAdapter] HTTP Response ({len(response)} bytes): {response[:200]}")
@@ -215,12 +224,11 @@ class HttpAdapter:
         # TODO run_conn_send packet
         # run_conn_send(..)
         run_conn_send(raw_socket, conn_info, response)
-        
-        
+
         # Wait longer to ensure response is transmitted, client processes it, and sends ACK
         import time
         time.sleep(0.1)
-        
+
         # Close connection with FIN packet
         #
         # TODO run_conn_send packet
@@ -250,7 +258,6 @@ class HttpAdapter:
         # TODO Handle the request asynchronously
         msg = await reader.read(1024)
 
-
         req.prepare(msg.decode("utf-8"), routes={})
 
         # Handle request hook
@@ -261,7 +268,7 @@ class HttpAdapter:
             response = ""
 
         # Build response
-        #print("[HttpAdapter] Start **ASYNC** build_response with type {}".format(type(req)))
+        # print("[HttpAdapter] Start **ASYNC** build_response with type {}".format(type(req)))
         response = resp.build_response(req)
 
         # Send all the response asynchronously
@@ -337,35 +344,33 @@ class HttpAdapter:
 
         return response
 
-
     # def get_connection(self, url, proxies=None):
-        # """Returns a url connection for the given URL. 
+    # """Returns a url connection for the given URL.
 
-        # :param url: The URL to connect to.
-        # :param proxies: (optional) A Requests-style dictionary of proxies used on this request.
-        # :rtype: int
-        # """
+    # :param url: The URL to connect to.
+    # :param proxies: (optional) A Requests-style dictionary of proxies used on this request.
+    # :rtype: int
+    # """
 
-        # proxy = select_proxy(url, proxies)
+    # proxy = select_proxy(url, proxies)
 
-        # if proxy:
-            # proxy = prepend_scheme_if_needed(proxy, "http")
-            # proxy_url = parse_url(proxy)
-            # if not proxy_url.host:
-                # raise InvalidProxyURL(
-                    # "Please check proxy URL. It is malformed "
-                    # "and could be missing the host."
-                # )
-            # proxy_manager = self.proxy_manager_for(proxy)
-            # conn = proxy_manager.connection_from_url(url)
-        # else:
-            # # Only scheme should be lower case
-            # parsed = urlparse(url)
-            # url = parsed.geturl()
-            # conn = self.poolmanager.connection_from_url(url)
+    # if proxy:
+    # proxy = prepend_scheme_if_needed(proxy, "http")
+    # proxy_url = parse_url(proxy)
+    # if not proxy_url.host:
+    # raise InvalidProxyURL(
+    # "Please check proxy URL. It is malformed "
+    # "and could be missing the host."
+    # )
+    # proxy_manager = self.proxy_manager_for(proxy)
+    # conn = proxy_manager.connection_from_url(url)
+    # else:
+    # # Only scheme should be lower case
+    # parsed = urlparse(url)
+    # url = parsed.geturl()
+    # conn = self.poolmanager.connection_from_url(url)
 
-        # return conn
-
+    # return conn
 
     def add_headers(self, request):
         """
