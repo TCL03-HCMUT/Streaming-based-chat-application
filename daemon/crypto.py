@@ -6,7 +6,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import dh
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
-
+from cryptography.hazmat.backends import default_backend
 NONCE_LEN = 12
 TAG_LEN = 16
 
@@ -21,9 +21,9 @@ class CryptoError(Exception):
 def setup(p=None, g=2):
     global PARAMS, MY_PRIVATE
     if p is None:
-        PARAMS = dh.generate_parameters(generator=g, key_size=2048)
+        PARAMS = dh.generate_parameters(generator=g, key_size=512, backend=default_backend())
     else:
-        PARAMS = dh.DHParameterNumbers(p, g).parameters()
+        PARAMS = dh.DHParameterNumbers(p, g).parameters(default_backend())
     MY_PRIVATE = PARAMS.generate_private_key() #random a and computes A
 
 
@@ -44,12 +44,12 @@ def not_encrypted(headers):
 def pair_key(other_public):
     try:
         y = int(other_public)
-        other = dh.DHPublicNumbers(y, PARAMS.parameter_numbers()).public_key()
+        other = dh.DHPublicNumbers(y, PARAMS.parameter_numbers()).public_key(default_backend())
         shared = MY_PRIVATE.exchange(other)    
     except Exception:
         raise CryptoError("Key exchange failed")
     return HKDF(algorithm=hashes.SHA256(), length=32, salt=None,
-                info=b"streaprous").derive(shared)
+                info=b"streaprous", backend=default_backend()).derive(shared)
 
 
 def encrypt_bytes(data, key):

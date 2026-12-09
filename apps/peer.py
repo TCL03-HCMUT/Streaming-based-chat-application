@@ -39,7 +39,7 @@ def send_file_chunks(peer_ip, peer_port, file_id, peer_pub):
             "index": i,
             "total": total,
             "data": chunk
-        },peer_pub)
+        },peer_pub=peer_pub)
 
 
 def send_request(method, host, port, path, payload=None, cookie="", peer_pub=None, encrypt=True):
