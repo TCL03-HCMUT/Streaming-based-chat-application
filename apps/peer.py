@@ -36,7 +36,11 @@ def send_request(method, host, port, path, payload=None, cookie=""):
         receiver_pub = tracker_pub
     else:
         receiver_pub = peers.get((host, port), {}).get("pub")
-    key = pair_key(receiver_pub) if receiver_pub else None
+        
+    if receiver_pub:
+        key = pair_key(receiver_pub)    
+    else:
+        key = None                      
     crypto_header = ""
     if key:
         crypto_header = "X-Encrypted: 1\r\nX-Pub: {}\r\n".format(my_public())
