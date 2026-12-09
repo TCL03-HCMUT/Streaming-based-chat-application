@@ -726,7 +726,7 @@ def accept(s: socket.socket, listen_ip: str, listen_port: int, interface_name: s
         raise
 
 
-def connect(s: socket.socket, src_ip: str, src_port: int, dest_ip: str, dest_port: int, interface_name: str = None) -> conn_struct:
+def connect(s: socket.socket, src_ip: str, src_port: int, dest_ip: str, dest_port: int, interface_name: str = None) -> conn_struct | None:
 
     start_packet_dispatcher(s, src_port)
 
@@ -799,6 +799,7 @@ def connect(s: socket.socket, src_ip: str, src_port: int, dest_ip: str, dest_por
             return session
 
     remove_packet_queue(server_key)
+    return None
 
 
 def run_conn_recv(s: socket.socket, conn_info: conn_struct) -> bytes:
