@@ -726,7 +726,7 @@ def accept(s: socket.socket, listen_ip: str, listen_port: int, interface_name: s
         raise
 
 
-def connect(s: socket.socket, src_ip: str, src_port: int, dest_ip: str, dest_port: int, interface_name: str = None) -> conn_struct | None:
+def connect(s: socket.socket, src_ip: str, src_port: int, dest_ip: str, dest_port: int, interface_name: str = None):
 
     start_packet_dispatcher(s, src_port)
 
