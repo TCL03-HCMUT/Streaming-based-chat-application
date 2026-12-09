@@ -228,6 +228,8 @@ def run_backend(ip, port, routes, interface=None):
             )
             client_thread.start()
 
+    except KeyboardInterrupt:
+      print("\n[Backend] Shut down (KeyboardInterrupt)")
     except socket.error as e:
       print("Socket error: {}".format(e))
     except PermissionError:

@@ -1,6 +1,8 @@
 import json
+import uuid
 from threading import Lock, Thread
 from daemon import StreapRous
+from daemon.crypto import setup, my_public, pair_key, encrypt_bytes, decrypt_bytes
 from streaprous_socket.streaprous_raw_connection import (
     create_raw_socket,
     connect,
@@ -13,33 +15,52 @@ app = StreapRous()
 raw_sock = None
 
 tracker_addr = None
+tracker_pub = None
 current_user = ""
 peers = {}
 connected_peers = set()
 channels = ["connected"]
 messages = []
+files = {}
 peer_lock = Lock()
 
 
+# Node client
 def send_request(method, host, port, path, payload=None, cookie=""):
     global raw_sock
     body = json.dumps(payload) if payload is not None else ""
+    if (host, port) == tracker_addr:
+        receiver_pub = tracker_pub
+    else:
+        receiver_pub = peers.get((host, port), {}).get("pub")
+
+    if receiver_pub:
+        key = pair_key(receiver_pub)
+    else:
+        key = None
+    crypto_header = ""
+    if key:
+        crypto_header = "X-Encrypted: 1\r\nX-Pub: {}\r\n".format(my_public())
+        if body:
+            body = encrypt_bytes(body.encode("utf-8"), key).decode("utf-8")
     req = (
         "{} {} HTTP/1.1\r\n"
         "Host: {}:{}\r\n"
         "Content-Type: application/json\r\n"
         "Content-Length: {}\r\n"
         "Cookie: {}\r\n"
+        "{}"
         "Connection: close\r\n"
         "\r\n"
         "{}"
-    ).format(method, path, host, port, len(body.encode("utf-8")), cookie, body)
+    ).format(method, path, host, port, len(body.encode("utf-8")), cookie, crypto_header, body)
 
     if raw_sock is None:
         raw_sock = create_raw_socket()
     conn_info = connect(raw_sock, app.ip, app.port, host, port)
     if conn_info is None:
-        return "", 500
+        print("[Peer] Connect timeout to {}:{}".format(host, port))
+        return json.dumps({"error": "Connect timeout"}), 500
     run_conn_send(raw_sock, conn_info, req.encode("utf-8"))
     res = b""
     while True:
@@ -52,13 +73,66 @@ def send_request(method, host, port, path, payload=None, cookie=""):
     head, body = msg.split("\r\n\r\n", 1)
     status_line = head.split("\r\n")[0]
     status = status_line.split(" ")[1]
+    if key and body:
+        body = decrypt_bytes(body.encode("utf-8"), key).decode("utf-8")
     return body, int(status)
 
 
+def send_to_peer(peer, msg):
+    if peer["ip"] == app.ip and peer["port"] == app.port:
+        return
+    if "file" in msg:
+        with peer_lock:
+            file_data = files.get(msg["file"]["id"], "")
+        send_request("POST", peer["ip"], peer["port"],"/add-file/", {
+            "id": msg["file"]["id"],
+            "data": file_data,
+        })
+    send_request("POST", peer["ip"], peer["port"], "/add-message/", msg)
+
+
+# Node server
+@app.route('/add-peer/', methods=['POST'])
+def add_peer(headers="guest", body="anonymous"):
+    info = json.loads(body)
+    peer_ip = info.get("ip")
+    peer_port = info.get("port")
+    with peer_lock:
+        connected_peers.add((peer_ip, peer_port))
+    return json.dumps({}).encode("utf-8"), 200
+
+
+@app.route('/add-message/', methods=['POST'])
+def add_message(headers="guest", body="anonymous"):
+    info = json.loads(body)
+    with peer_lock:
+        messages.append(info)
+    return json.dumps({}).encode("utf-8"), 200
+
+
+@app.route('/add-file/', methods=['POST'])
+def add_file(headers="guest", body="anonymous"):
+    info = json.loads(body)
+    file_id = info.get("id", "")
+    if not file_id:
+        file_id = str(uuid.uuid4())
+    data = info.get("data", "")
+    with peer_lock:
+        files[file_id] = data
+    return json.dumps({"id": file_id}).encode("utf-8"), 200
+
+
+# Node agent
 @app.route('/login/', methods=['POST'])
 def login(headers="guest", body="anonymous"):
     print("[Peer] Send login to tracker {}".format(tracker_addr))
     info = json.loads(body)
+    global tracker_pub
+    tracker_pub = None
+    res, status = send_request("GET", tracker_addr[0], tracker_addr[1], "/public-key/")
+    dh_info = json.loads(res)
+    setup(dh_info["p"], dh_info["g"])
+    tracker_pub = dh_info["pub"]
     res, status = send_request("POST", tracker_addr[0], tracker_addr[1], "/login/", info)
     if status != 200:
         return res.encode("utf-8"), status
@@ -72,13 +146,13 @@ def login(headers="guest", body="anonymous"):
     return json.dumps({}).encode("utf-8"), 200, cookie
 
 
-
 @app.route('/submit-info/', methods=['POST'])
 def submit_info(headers="guest", body="anonymous"):
     res, status = send_request("POST", tracker_addr[0], tracker_addr[1], "/submit-info/", {
         "ip": app.ip,
         "port": app.port,
         "channels": channels,
+        "pub": my_public(),
     }, headers.get("cookie", ""))
     return res.encode("utf-8"), status
 
@@ -93,18 +167,9 @@ def add_channel(headers="guest", body="anonymous"):
         "ip": app.ip,
         "port": app.port,
         "channels": channels,
+        "pub": my_public(),
     }, headers.get("cookie", ""))
     return res.encode("utf-8"), status
-
-
-@app.route('/add-peer/', methods=['POST'])
-def add_peer(headers="guest", body="anonymous"):
-    info = json.loads(body)
-    peer_ip = info.get("ip")
-    peer_port = info.get("port")
-    with peer_lock:
-        connected_peers.add((peer_ip, peer_port))
-    return json.dumps({}).encode("utf-8"), 200
 
 
 @app.route('/get-list/', methods=['GET'])
@@ -127,16 +192,26 @@ def get_messages(headers="guest", body="anonymous"):
     return json.dumps({"messages": messages}).encode("utf-8"), 200
 
 
+@app.route('/get-file/', methods=['POST'])
+def get_file(headers="guest", body="anonymous"):
+    info = json.loads(body)
+    file_id = info.get("id", "")
+    with peer_lock:
+        data = files.get(file_id, "")
+    return json.dumps({"id": file_id, "data": data}).encode("utf-8"), 200
+
+
 @app.route('/connect-peer/', methods=['POST'])
 def connect_peer(headers="guest", body="anonymous"):
     info = json.loads(body)
     peer_ip = info.get("ip")
     peer_port = info.get("port")
     key = (peer_ip, peer_port)
+    res, status = send_request("POST", peer_ip, peer_port, "/add-peer/", {"ip": app.ip, "port": app.port})
+    if status != 200:
+        return json.dumps({"error": "Cannot connect to peer"}).encode("utf-8"), 500
     with peer_lock:
         connected_peers.add(key)
-        
-    send_request("POST", peer_ip, peer_port, "/add-peer/", {"ip": app.ip, "port": app.port})
     return json.dumps({}).encode("utf-8"), 200
 
 
@@ -147,24 +222,21 @@ def send_peer(headers="guest", body="anonymous"):
         return json.dumps({"error": "Peer not connected"}).encode("utf-8"), 403
     
     info["sender"] = current_user
-    send_request("POST", info["ip"], info["port"], "/add-message/", info)
+    if "file" in info:
+        with peer_lock:
+            file_data = files.get(info["file"]["id"], "")
+        res, status = send_request("POST", info["ip"], info["port"], "/add-file/", {
+            "id": info["file"]["id"],
+            "data": file_data,
+        })
+        if status != 200:
+            return json.dumps({"error": "Cannot send to peer"}).encode("utf-8"), 500
+    res, status = send_request("POST", info["ip"], info["port"], "/add-message/", info)
+    if status != 200:
+        return json.dumps({"error": "Cannot send to peer"}).encode("utf-8"), 500
     with peer_lock:
         messages.append(info)
     return json.dumps({}).encode("utf-8"), 200
-
-
-@app.route('/add-message/', methods=['POST'])
-def add_message(headers="guest", body="anonymous"):
-    info = json.loads(body)
-    with peer_lock:
-        messages.append(info)
-    return json.dumps({}).encode("utf-8"), 200
-
-
-def send_to_peer(peer, msg):
-    if peer["ip"] == app.ip and peer["port"] == app.port:
-        return
-    send_request("POST", peer["ip"], peer["port"], "/add-message/", msg)
 
 
 @app.route('/broadcast-peer/', methods=['POST'])
@@ -175,6 +247,8 @@ def broadcast_peer(headers="guest", body="anonymous"):
         "channel": info.get("channel"),
         "text": info.get("text", ""),
     }
+    if "file" in info:
+        msg["file"] = info["file"]
     with peer_lock:
         messages.append(msg)
         if msg["channel"] == "connected":
@@ -189,6 +263,7 @@ def broadcast_peer(headers="guest", body="anonymous"):
     return json.dumps({}).encode("utf-8"), 200
 
 
+# Node initialization
 def create_peer(ip, port, tracker):
     global tracker_addr
     tracker_addr = tracker

@@ -6,7 +6,9 @@
   </head>
   <body>
     <h2>StreapRous</h2>
-    <p id="notification" style="color: blue"></p>
+    <div style="position: sticky; top: 0; background: white; padding: 4px 0">
+      <p id="notification" style="color: blue; margin: 4px 0"></p>
+    </div>
 
     <div id="login-box">
       <h3>Login</h3>
@@ -23,6 +25,27 @@
       Connect to Peer:
       <select id="connect-select"></select>
       <button onclick="connectPeer()">Connect Peer</button>
+
+      <h3>Direct peer</h3>
+      Connected Peer:
+      <select id="peer-select" onchange="renderMessages()"></select>
+      <div
+        id="peer-window"
+        style="
+          border: 1px solid;
+          height: 150px;
+          overflow-y: scroll;
+          padding: 8px;
+          margin-top: 6px;
+        "
+      ></div>
+      <br />
+      Message: <input type="text" id="peer-message" style="width: 300px" />
+      <input type="file" id="peer-file" />
+      <button onclick="document.getElementById('peer-file').value = ''">
+        Clear
+      </button>
+      <button onclick="sendDirectPeer()">Send Direct</button>
 
       <h3>Channel / Broadcast</h3>
       Add Channel:
@@ -45,24 +68,11 @@
       ></div>
       <br />
       Message: <input type="text" id="channel-message" style="width: 300px" />
+      <input type="file" id="channel-file" />
+      <button onclick="document.getElementById('channel-file').value = ''">
+        Clear
+      </button>
       <button onclick="broadcastPeer()">Broadcast</button>
-
-      <h3>Direct peer</h3>
-      Connected Peer:
-      <select id="peer-select" onchange="renderMessages()"></select>
-      <div
-        id="peer-window"
-        style="
-          border: 1px solid;
-          height: 150px;
-          overflow-y: scroll;
-          padding: 8px;
-          margin-top: 6px;
-        "
-      ></div>
-      <br />
-      Message: <input type="text" id="peer-message" style="width: 300px" />
-      <button onclick="sendDirectPeer()">Send Direct</button>
     </div>
 
     <script>
@@ -72,6 +82,7 @@
       let channels = ["connected"];
       let allMessages = [];
       let lastCount = 0;
+      let sending = false;
 
       async function api(method, path, data) {
         const options = {
@@ -84,7 +95,12 @@
         }
         const response = await fetch(path, options);
         if (!response.ok) {
-          throw new Error("HTTP error " + response.status);
+          let errorMsg = "HTTP error " + response.status;
+          try {
+            const data = await response.json();
+            if (data.error) errorMsg = data.error;
+          } catch (e) {}
+          throw new Error(errorMsg);
         }
         return await response.json();
       }
@@ -102,6 +118,7 @@
           document.getElementById("notification").textContent =
             "Logged in with name: " + username;
           currentUser = username;
+          setInterval(getMessages, 2000);
         } catch (error) {
           document.getElementById("notification").textContent =
             "Login failed: " + error.message;
@@ -109,12 +126,16 @@
       }
 
       async function submitInfo() {
-        await api("POST", "/submit-info/", {});
-        document.getElementById("submit-btn").disabled = true;
-        document.getElementById("notification").textContent =
-          "Submitted info to tracker";
-        await getList();
-        setInterval(getMessages, 2000);
+        try {
+          await api("POST", "/submit-info/", {});
+          document.getElementById("submit-btn").disabled = true;
+          document.getElementById("notification").textContent =
+            "Submitted info to tracker";
+          await getList();
+        } catch (error) {
+          document.getElementById("notification").textContent =
+            "Submit info failed: " + error.message;
+        }
       }
 
       async function connectPeer() {
@@ -122,70 +143,132 @@
         const peerName = connectSelect.value;
         const peer = peers.find((p) => p.username === peerName);
         if (!peer) return;
-        await api("POST", "/connect-peer/", { ip: peer.ip, port: peer.port });
-        document.getElementById("notification").textContent =
-          "Connected to peer " +
-          peer.username +
-          " (" +
-          peer.ip +
-          ":" +
-          peer.port +
-          ")";
-        connectSelect.remove(connectSelect.selectedIndex);
-        const peerSelect = document.getElementById("peer-select");
-        const option = document.createElement("option");
-        option.value = peer.username;
-        option.textContent = peer.username;
-        peerSelect.appendChild(option);
-        peerSelect.value = peer.username;
-        connectedPeers.push(peer.username);
-        renderMessages();
+        try {
+          await api("POST", "/connect-peer/", { ip: peer.ip, port: peer.port });
+          document.getElementById("notification").textContent =
+            "Connected to peer " +
+            peer.username +
+            " (" +
+            peer.ip +
+            ":" +
+            peer.port +
+            ")";
+          connectSelect.remove(connectSelect.selectedIndex);
+          const peerSelect = document.getElementById("peer-select");
+          const option = document.createElement("option");
+          option.value = peer.username;
+          option.textContent = peer.username;
+          peerSelect.appendChild(option);
+          peerSelect.value = peer.username;
+          connectedPeers.push(peer.username);
+          renderMessages();
+        } catch (error) {
+          document.getElementById("notification").textContent =
+            "Connect peer failed: " + error.message;
+        }
       }
 
       async function joinChannel() {
         const channel = document.getElementById("new-channel").value;
         if (!channel) return;
-        await api("POST", "/add-channel/", { channel: channel });
-        document.getElementById("new-channel").value = "";
-        const channelSelect = document.getElementById("channel-select");
-        if (!channels.includes(channel)) {
-          channels.push(channel);
-          const option = document.createElement("option");
-          option.value = channel;
-          option.textContent = channel;
-          channelSelect.appendChild(option);
+        try {
+          await api("POST", "/add-channel/", { channel: channel });
+          document.getElementById("new-channel").value = "";
+          const channelSelect = document.getElementById("channel-select");
+          if (!channels.includes(channel)) {
+            channels.push(channel);
+            const option = document.createElement("option");
+            option.value = channel;
+            option.textContent = channel;
+            channelSelect.appendChild(option);
+          }
+          channelSelect.value = channel;
+          renderMessages();
+        } catch (error) {
+          document.getElementById("notification").textContent =
+            "Add channel failed: " + error.message;
         }
-        channelSelect.value = channel;
-        renderMessages();
+      }
+
+      function readFile(input) {
+        return new Promise((resolve) => {
+          const file = input.files[0];
+          if (!file) return resolve(null);
+          const reader = new FileReader();
+          reader.onload = () =>
+            resolve({ name: file.name, data: reader.result });
+          reader.readAsDataURL(file);
+        });
+      }
+
+      async function downloadFile(id, name) {
+        const data = await api("POST", "/get-file/", { id: id });
+        const a = document.createElement("a");
+        a.href = data.data;
+        a.download = name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
       }
 
       async function broadcastPeer() {
-        const text = document.getElementById("channel-message").value;
-        if (!text) return;
-        const channel = document.getElementById("channel-select").value;
-        if (channel !== "connected") {
-          try {
-            await getList();
-          } catch (error) {}
+        if (sending) return;
+        sending = true;
+        try {
+          const text = document.getElementById("channel-message").value;
+          const fileInput = document.getElementById("channel-file");
+          const file = await readFile(fileInput);
+          if (!text && !file) return;
+          const channel = document.getElementById("channel-select").value;
+          if (channel !== "connected") {
+            try {
+              await getList();
+            } catch (error) {}
+          }
+          const payload = { channel: channel, text: text };
+          if (file) {
+            const res = await api("POST", "/add-file/", { data: file.data });
+            payload.file = { id: res.id, name: file.name };
+          }
+          await api("POST", "/broadcast-peer/", payload);
+          document.getElementById("channel-message").value = "";
+          fileInput.value = "";
+          await getMessages();
+        } finally {
+          sending = false;
         }
-        await api("POST", "/broadcast-peer/", { channel: channel, text: text });
-        document.getElementById("channel-message").value = "";
-        await getMessages();
       }
 
       async function sendDirectPeer() {
-        const text = document.getElementById("peer-message").value;
-        const peerName = document.getElementById("peer-select").value;
-        const peer = peers.find((p) => p.username === peerName);
-        if (!text || !peer) return;
-        await api("POST", "/send-peer/", {
-          receiver: peer.username,
-          text: text,
-          ip: peer.ip,
-          port: peer.port,
-        });
-        document.getElementById("peer-message").value = "";
-        await getMessages();
+        if (sending) return;
+        sending = true;
+        try {
+          const text = document.getElementById("peer-message").value;
+          const fileInput = document.getElementById("peer-file");
+          const file = await readFile(fileInput);
+          const peerName = document.getElementById("peer-select").value;
+          const peer = peers.find((p) => p.username === peerName);
+          if ((!text && !file) || !peer) return;
+          const payload = {
+            receiver: peer.username,
+            text: text,
+            ip: peer.ip,
+            port: peer.port,
+          };
+          if (file) {
+            const res = await api("POST", "/add-file/", { data: file.data });
+            payload.file = { id: res.id, name: file.name };
+          }
+          await api("POST", "/send-peer/", payload);
+          document.getElementById("peer-message").value = "";
+          fileInput.value = "";
+          await getMessages();
+        } catch (error) {
+          document.getElementById("notification").textContent =
+            "Send direct failed: " + error.message;
+        } finally {
+          sending = false;
+        }
       }
 
       function renderMessages() {
@@ -199,7 +282,18 @@
 
         for (const message of allMessages) {
           const div = document.createElement("div");
-          div.textContent = message.sender + ": " + message.text;
+          div.textContent = message.sender + ": " + (message.text || "");
+          if (message.file) {
+            const link = document.createElement("a");
+            link.href = "#";
+            link.textContent =
+              (message.text ? " " : "") + "[" + message.file.name + "]";
+            link.onclick = (e) => {
+              e.preventDefault();
+              downloadFile(message.file.id, message.file.name);
+            };
+            div.appendChild(link);
+          }
           if (message.sender === currentUser) {
             div.style.textAlign = "right";
           }
@@ -217,37 +311,42 @@
       }
 
       async function getList() {
-        const data = await api("GET", "/get-list/");
-        peers = data.peers || [];
-        connectedPeers = data.connected_peers || [];
-        document.getElementById("peer-list").textContent = peers
-          .map((peer) => peer.username)
-          .join(", ");
+        try {
+          const data = await api("GET", "/get-list/");
+          peers = data.peers || [];
+          connectedPeers = data.connected_peers || [];
+          document.getElementById("peer-list").textContent = peers
+            .map((peer) => peer.username)
+            .join(", ");
 
-        const connectSelect = document.getElementById("connect-select");
-        connectSelect.innerHTML = "";
-        for (const peer of peers) {
-          if (
-            peer.username == currentUser ||
-            connectedPeers.includes(peer.username)
-          )
-            continue;
-          const option = document.createElement("option");
-          option.value = peer.username;
-          option.textContent = peer.username;
-          connectSelect.appendChild(option);
+          const connectSelect = document.getElementById("connect-select");
+          connectSelect.innerHTML = "";
+          for (const peer of peers) {
+            if (
+              peer.username == currentUser ||
+              connectedPeers.includes(peer.username)
+            )
+              continue;
+            const option = document.createElement("option");
+            option.value = peer.username;
+            option.textContent = peer.username;
+            connectSelect.appendChild(option);
+          }
+
+          const peerSelect = document.getElementById("peer-select");
+          peerSelect.innerHTML = "";
+          for (const username of connectedPeers) {
+            const option = document.createElement("option");
+            option.value = username;
+            option.textContent = username;
+            peerSelect.appendChild(option);
+          }
+
+          renderMessages();
+        } catch (error) {
+          document.getElementById("notification").textContent =
+            "Get peer list failed: " + error.message;
         }
-
-        const peerSelect = document.getElementById("peer-select");
-        peerSelect.innerHTML = "";
-        for (const username of connectedPeers) {
-          const option = document.createElement("option");
-          option.value = username;
-          option.textContent = username;
-          peerSelect.appendChild(option);
-        }
-
-        renderMessages();
       }
 
       async function getMessages() {
@@ -262,7 +361,7 @@
                 "New message from " +
                 newMessage.sender +
                 ": " +
-                newMessage.text;
+                (newMessage.text || "[File] " + newMessage.file.name);
               if (
                 newMessage.receiver &&
                 !connectedPeers.includes(newMessage.sender)
