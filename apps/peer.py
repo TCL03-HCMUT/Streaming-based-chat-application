@@ -20,10 +20,7 @@ connected_peers = set()
 channels = ["connected"]
 messages = []
 files = {}
-file_chunks = {}
 peer_lock = Lock()
-
-CHUNK_SIZE = 32768
 
 
 # Node client
@@ -62,25 +59,16 @@ def send_request(method, host, port, path, payload=None, cookie=""):
     return body, int(status)
 
 
-def send_file_chunks(peer_ip, peer_port, file_id):
-    with peer_lock:
-        data = files.get(file_id, "")
-    total = max(1, (len(data) + CHUNK_SIZE - 1) // CHUNK_SIZE)
-    for i in range(total):
-        chunk = data[i * CHUNK_SIZE:(i + 1) * CHUNK_SIZE]
-        send_request("POST", peer_ip, peer_port, "/add-chunk/", {
-            "id": file_id,
-            "index": i,
-            "total": total,
-            "data": chunk,
-        })
-
-
 def send_to_peer(peer, msg):
     if peer["ip"] == app.ip and peer["port"] == app.port:
         return
     if "file" in msg:
-        send_file_chunks(peer["ip"], peer["port"], msg["file"]["id"])
+        with peer_lock:
+            file_data = files.get(msg["file"]["id"], "")
+        send_request("POST", peer["ip"], peer["port"],"/add-file/", {
+            "id": msg["file"]["id"],
+            "data": file_data,
+        })
     send_request("POST", peer["ip"], peer["port"], "/add-message/", msg)
 
 
@@ -103,22 +91,15 @@ def add_message(headers="guest", body="anonymous"):
     return json.dumps({}).encode("utf-8"), 200
 
 
-@app.route('/add-chunk/', methods=['POST'])
-def add_chunk(headers="guest", body="anonymous"):
+@app.route('/add-file/', methods=['POST'])
+def add_file(headers="guest", body="anonymous"):
     info = json.loads(body)
     file_id = info.get("id", "")
     if not file_id:
         file_id = str(uuid.uuid4())
-    index = info.get("index", 0)
-    total = info.get("total", 1)
-    chunk = info.get("data", "")
+    data = info.get("data", "")
     with peer_lock:
-        if file_id not in file_chunks:
-            file_chunks[file_id] = {}
-        file_chunks[file_id][index] = chunk
-        if len(file_chunks[file_id]) == total:
-            files[file_id] = "".join(file_chunks[file_id][i] for i in range(total))
-            del file_chunks[file_id]
+        files[file_id] = data
     return json.dumps({"id": file_id}).encode("utf-8"), 200
 
 
@@ -127,7 +108,7 @@ def add_chunk(headers="guest", body="anonymous"):
 def login(headers="guest", body="anonymous"):
     print("[Peer] Send login to tracker {}".format(tracker_addr))
     info = json.loads(body)
-    res, status = send_request("POST", tracker_addr[0], tracker_addr[1], "/login/", info)
+    res, status = send_request("POST",tracker_addr[0],tracker_addr[1], "/login/", info)
     if status != 200:
         return res.encode("utf-8"), status
 
@@ -215,7 +196,14 @@ def send_peer(headers="guest", body="anonymous"):
     
     info["sender"] = current_user
     if "file" in info:
-        send_file_chunks(info["ip"], info["port"], info["file"]["id"])
+        with peer_lock:
+            file_data = files.get(info["file"]["id"], "")
+        res, status = send_request("POST", info["ip"], info["port"], "/add-file/", {
+            "id": info["file"]["id"],
+            "data": file_data,
+        })
+        if status != 200:
+            return json.dumps({"error": "Cannot send to peer"}).encode("utf-8"), 500
     res, status = send_request("POST", info["ip"], info["port"], "/add-message/", info)
     if status != 200:
         return json.dumps({"error": "Cannot send to peer"}).encode("utf-8"), 500
