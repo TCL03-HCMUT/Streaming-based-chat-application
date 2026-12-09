@@ -43,6 +43,7 @@ from urllib.parse import urlparse
 from collections import defaultdict
 
 from daemon import create_proxy
+from start_backend import setup_rst_block
 
 PROXY_PORT = 8080
 
@@ -122,5 +123,8 @@ if __name__ == "__main__":
     port = args.server_port
 
     routes = parse_virtual_hosts("config/proxy.conf")
+    is_localhost = (ip == "127.0.0.1" or ip == "::1" or ip.startswith("127.") or ip == "localhost")
+    if not is_localhost:
+        setup_rst_block(ip, port)
 
     create_proxy(ip, port, routes)
